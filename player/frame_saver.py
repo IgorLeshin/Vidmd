@@ -1,72 +1,43 @@
 import os
-import tempfile
 
-import vlc
 from PyQt5.QtCore import QObject, pyqtSignal
-from PyQt5.QtGui import QImage
 from PyQt5.QtWidgets import QFileDialog
+
+from player.debug_log import log
 
 
 class FrameSaver(QObject):
-    snapshot_ready = pyqtSignal(str)   # temp_path (VLC thread → Qt main thread)
     save_complete = pyqtSignal(str)    # final user path
     save_failed = pyqtSignal(str)      # error message
 
-    def __init__(self, player, event_manager, parent=None):
+    def __init__(self, video_widget, parent=None):
         super().__init__(parent)
-        self._player = player
-        self._pending = None  # (user_path, qt_fmt, temp_path)
-
-        event_manager.event_attach(
-            vlc.EventType.MediaPlayerSnapshotTaken,
-            self._vlc_snapshot_cb
-        )
-        self.snapshot_ready.connect(self._on_snapshot_ready)
+        self._vw = video_widget
 
     def save_frame(self, parent_widget):
-        t = self._player.get_time()
-        if t < 0:
+        mpv = self._vw.get_mpv()
+        if mpv is None or self._vw.position_ms() <= 0 and not self._vw.current_path:
             return
 
         path, _ = QFileDialog.getSaveFileName(
             parent_widget,
             'Save Frame',
             '',
-            'PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;BMP Image (*.bmp)'
+            'PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;WebP Image (*.webp)'
         )
         if not path:
             return
 
-        ext = os.path.splitext(path)[1].lower()
-        fmt_map = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.bmp': 'BMP'}
-        qt_fmt = fmt_map.get(ext, 'PNG')
-
-        temp_path = tempfile.mktemp(suffix='.png')
-        self._pending = (path, qt_fmt, temp_path)
-        self._player.video_take_snapshot(0, temp_path, 0, 0)
-
-    # Runs on VLC internal thread — only emit, never call VLC functions
-    def _vlc_snapshot_cb(self, event):
-        if self._pending:
-            self.snapshot_ready.emit(self._pending[2])
-
-    # Runs on Qt main thread
-    def _on_snapshot_ready(self, temp_path: str):
-        if not self._pending:
-            return
-        user_path, qt_fmt, _ = self._pending
-        self._pending = None
-
-        img = QImage()
-        if img.load(temp_path):
-            if img.save(user_path, qt_fmt):
-                self.save_complete.emit(user_path)
-            else:
-                self.save_failed.emit(f'Could not write {user_path}')
-        else:
-            self.save_failed.emit(f'Could not load snapshot from {temp_path}')
-
+        # 'video' captures the decoded source frame at full resolution without
+        # OSD or window scaling — mpv picks the encoder from the file extension.
         try:
-            os.unlink(temp_path)
-        except OSError:
-            pass
+            mpv.command('screenshot-to-file', path, 'video')
+        except Exception as e:
+            log('screenshot error: %r' % e)
+            self.save_failed.emit(str(e))
+            return
+
+        if os.path.exists(path):
+            self.save_complete.emit(path)
+        else:
+            self.save_failed.emit('Screenshot was not written')

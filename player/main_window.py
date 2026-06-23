@@ -52,12 +52,8 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(self._control_bar)
 
-        # Frame saver (needs player + event manager)
-        self._frame_saver = FrameSaver(
-            self.video_widget.get_player(),
-            self.video_widget.get_event_manager(),
-            parent=self
-        )
+        # Frame saver (captures via the mpv handle the widget owns)
+        self._frame_saver = FrameSaver(self.video_widget, parent=self)
 
         # Status bar
         self._status_bar = QStatusBar()
@@ -178,7 +174,7 @@ class MainWindow(QMainWindow):
         """Video reached end of file — stop polling but keep UI interactive so
         the user can press Play to replay or seek back into the video."""
         self.video_widget.stop_polling()
-        duration = self.video_widget.get_player().get_length()
+        duration = self.video_widget.duration_ms()
         if duration > 0:
             self._control_bar.update_position(duration, duration)
 
@@ -201,7 +197,7 @@ class MainWindow(QMainWindow):
         self._status_bar.showMessage('Playback error', 5000)
 
     def _on_position_updated(self, ms: int):
-        duration = self.video_widget.get_player().get_length()
+        duration = self.video_widget.duration_ms()
         self._control_bar.update_position(ms, duration)
 
     def _on_volume_changed(self, v: int):
@@ -234,8 +230,7 @@ class MainWindow(QMainWindow):
             self._status_bar.showMessage('Logging stopped', 4000)
 
     def _toggle_play_pause(self):
-        pl = self.video_widget.get_player()
-        if pl.is_playing():
+        if self.video_widget.is_playing():
             self.video_widget.pause()
         else:
             self.video_widget.play()
@@ -307,12 +302,9 @@ class MainWindow(QMainWindow):
             return
         name = os.path.basename(self.video_widget.current_path)
         self._filename_label.setText(name)
-        try:
-            w, h = self.video_widget.get_player().video_get_size(0)
-            if w > 0 and h > 0:
-                self._resolution_label.setText(f'{w}×{h}')
-        except Exception:
-            pass
-        fps = self.video_widget.get_player().get_fps()
+        w, h = self.video_widget.video_size()
+        if w > 0 and h > 0:
+            self._resolution_label.setText(f'{w}×{h}')
+        fps = self.video_widget.fps()
         if fps:
             self._fps_label.setText(f'{fps:.3f} FPS')

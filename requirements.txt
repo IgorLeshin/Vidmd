@@ -1,2 +1,7 @@
-python-vlc>=3.0.21203
+python-mpv>=1.0.8
 PyQt5>=5.15.11
+
+# Native dependency (NOT pip-installable): libmpv-2.dll must be present in the
+# project's lib/ folder (or C:\Program Files\mpv). Download a libmpv dev build
+# from https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
+# and extract libmpv-2.dll into lib/.

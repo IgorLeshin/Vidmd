@@ -28,6 +28,11 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
+# Native libraries (large binaries; ship separately)
+lib/*.dll
+lib/*.so
+lib/*.dylib
+
 # Claude Code internal
 .claude/
 memory/

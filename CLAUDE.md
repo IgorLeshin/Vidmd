@@ -10,7 +10,9 @@ python main.py
 run.bat
 ```
 
-Requires Python 3.8+ and VLC installed at `C:\Program Files\VideoLAN\VLC`.
+Requires Python 3.8+ and `libmpv-2.dll` in the project's `lib/` folder (or `C:\Program Files\mpv`).
+Download a libmpv dev build from https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
+and extract `libmpv-2.dll` into `lib/`.
 
 ## Installing dependencies
 
@@ -20,54 +22,56 @@ pip install -r requirements.txt
 
 ## Architecture
 
-Vidmd is a Windows desktop video player built with PyQt5 + libVLC.
+Vidmd is a Windows desktop video player built with PyQt5 + libmpv.
 
 ### Module overview
 
 | File | Role |
 |---|---|
-| `main.py` | Entry point. Sets per-monitor DPI awareness and adds VLC DLL directory **before** importing Qt or VLC. |
+| `main.py` | Entry point. Sets per-monitor DPI awareness and adds the `lib/` DLL directory to `os.add_dll_directory` **before** importing Qt or mpv. |
 | `player/main_window.py` | Top-level window. Wires `VideoWidget`, `ControlBar`, `FrameSaver`, and `AppSettings` together via Qt signals. Handles drag & drop, status bar (filename / resolution / FPS), always-on-top toggle, keyboard shortcuts, and theme application. |
-| `player/video_widget.py` | VLC render surface. Owns the `vlc.Instance` and `vlc.MediaPlayer`. Implements zoom/pan via `video_set_crop_geometry` and frame-accurate seek/step via a coalescing request queue. |
+| `player/video_widget.py` | mpv render surface (`QOpenGLWidget`). Owns the `mpv.MPV` instance and `MpvRenderContext`. Implements zoom/pan via mpv's `video-zoom` / `video-pan-x` / `video-pan-y` properties. Seek and frame-step delegate directly to mpv commands. |
 | `player/control_bar.py` | Transport buttons, progress bar, volume slider, speed combo, Log toggle, Always-on-top pin. Emits pure signals; has no reference to the player. |
 | `player/progress_bar.py` | `QSlider` subclass that distinguishes user-initiated seeks from programmatic position updates. |
-| `player/frame_saver.py` | Captures the current frame. VLC writes a temp PNG; Qt then re-encodes it to the user's chosen format. |
+| `player/frame_saver.py` | Captures the current frame via mpv's `screenshot-to-file` command. Supports PNG, JPEG, and WebP. |
 | `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, and theme. Also hosts `SettingsDialog`. |
 | `player/theme.py` | Dark / light / auto theme. Reads the Windows registry to detect the system setting; applies the Fusion style with a custom dark palette or the stock Fusion palette for light mode. |
 | `player/debug_log.py` | Thread-safe on/off debug logger. Disabled by default; toggled from the Log button in the control bar. Appends to `~/vidmd_debug.log` with millisecond timestamps relative to the moment logging was turned on. |
 
 ### Critical threading constraint
 
-VLC event callbacks fire on **VLC internal threads**, not the Qt main thread. `_VLCBridge` (in `video_widget.py`) is a `QObject` whose lambdas only call `emit()` — never any VLC API. `MainWindow._bind_signals()` then connects those signals to Qt slots that do the actual work on the main thread. Violating this causes random crashes.
+mpv property-observer callbacks fire on **mpv internal threads**, not the Qt main thread. `_MpvBridge` (in `video_widget.py`) is a `QObject` whose observers only call `emit()` — never any mpv API or GL calls. `MainWindow._bind_signals()` connects those signals to Qt slots that do the actual work on the main thread. Violating this causes random crashes.
 
 ### Initialization order
 
 1. DPI awareness (`ctypes.windll.shcore.SetProcessDpiAwareness`) — must precede `QApplication`.
 2. `QApplication` with `AA_EnableHighDpiScaling`.
-3. `MainWindow.__init__()` — creates `VideoWidget` (VLC instance), `ControlBar`, `FrameSaver`. Applies theme from saved settings.
+3. `MainWindow.__init__()` — creates `VideoWidget` (mpv instance), `ControlBar`, `FrameSaver`. Applies theme from saved settings.
 4. `window.show()` — makes the native HWND valid.
-5. `window.video_widget.attach_vlc()` — calls `set_hwnd(winId())`. Must be after `show()`.
+5. `window.restore_window_flags()` — applies saved always-on-top state. `MpvRenderContext` is created lazily inside `VideoWidget.initializeGL()` when Qt first paints the `QOpenGLWidget`.
 
-### Frame-accurate seek / navigation
+### Rendering
 
-`VideoWidget` serialises all seek and frame-step requests through a single coalescing queue:
+`VideoWidget` subclasses `QOpenGLWidget`. On first paint Qt calls `initializeGL()`, which creates `MpvRenderContext` with `vo=libmpv`. mpv's render thread calls `_ctx.update_cb` when a new frame is ready; that callback emits `_need_update` (a queued Qt signal) which triggers `QOpenGLWidget.update()` → `paintGL()`. `paintGL()` calls `ctx.render(flip_y=True, ...)` into the widget's default FBO. This keeps the widget a normal Qt widget — no WndProc hijack, so all mouse/keyboard events reach Qt directly.
 
-- `_pending_seek_delta` (ms, from arrow-key seeks), `_pending_seek_abs` (ms, from progress-bar drag), and `_pending_steps` (frames) accumulate and are merged into one target on the next drain.
-- `_op_timer` drains the queue after `OP_COOLDOWN_MS` (130 ms). While an operation is in flight, `_busy = True` prevents a second one from starting.
-- **During playback** — `set_time()` is called directly; VLC's clock is reliable.
-- **While paused** — `_goto_frame_paused()` handles the multi-stage process:
-  - *Forward* step: calls native `next_frame()` repeatedly (`DECODE_STEP_MS = 22 ms` apart). This is the only reliable primitive for inter-frame precision.
-  - *Backward / jump*: `set_time()` to one frame before the target (lands on a keyframe), waits `SEEK_SETTLE_MS = 140 ms`, reads the landed keyframe with `get_time()`, then decodes forward with `next_frame()` to reach the target. Up to 4 retries if the clock hasn't settled.
-- `_cur_frame` (integer frame index) is the authoritative position while paused — `get_time()` cannot be trusted after pausing or seeking. It is re-synced from `get_time()` only during live playback.
-- `MAX_DECODE_FRAMES = 600` caps a single forward-decode span.
+### Seek / frame navigation
+
+mpv handles all seek and frame-step operations natively:
+
+- `seek_forward(ms)` / `seek_backward(ms)` → `mpv.command('seek', ±s, 'relative', 'exact')`
+- `seek_to_position(ms)` → `mpv.command('seek', s, 'absolute', 'exact')`
+- `next_frame()` → `mpv.command('frame-step')`
+- `prev_frame()` → `mpv.command('frame-back-step')`
+
+The complex coalescing queue and multi-stage `_goto_frame_paused` logic from the old VLC backend are gone — mpv's internal scheduler handles coalescing and backward seeks reliably.
 
 ### Zoom / pan
 
-`VideoWidget` stores `_zoom`, `_pan_x`, `_pan_y` and translates them into a VLC crop geometry string (`"WxH+X+Y"`). On paused video, VLC won't repaint until it advances a frame, so `_apply_crop` schedules `next_frame()` via `QTimer.singleShot(30, ...)` when paused. `Ctrl+0` resets zoom. Drag-to-pan is active when `_zoom > 1.0`.
+`VideoWidget` stores `_zoom` (linear, 1.0–8.0), `_pan_x`, `_pan_y` (fractions of window size, matching mpv's units). `_apply_view()` converts `_zoom` to `video-zoom = log2(_zoom)` and sets `video-pan-x` / `video-pan-y` directly on the mpv instance. `_clamp_pan()` limits pan so the picture can't be dragged fully off-screen. `Ctrl+0` resets zoom. Drag-to-pan is active when `_zoom > 1.0`.
 
-### Video size caching
+### Media info (video size, FPS, duration)
 
-`vlc.MediaPlayer.video_get_size()` returns `(0, 0)` until VLC renders the first frame. `VideoWidget` schedules four retries (150 ms, 400 ms, 800 ms, 1500 ms) via `_schedule_cache_size()` on `playing` and `length_changed` events.
+mpv property observers (`dwidth`, `dheight`, `container-fps`, `duration`) fire on mpv threads and update `_video_w`, `_video_h`, `_fps`, `_duration_ms` directly. No polling or retry loops needed. `MainWindow` reads these via `VideoWidget.video_size()`, `VideoWidget.fps()`, `VideoWidget.duration_ms()`.
 
 ### Keyboard shortcuts
 
@@ -90,4 +94,4 @@ Toggled by the 📌 button in the control bar. Implemented in `MainWindow._on_al
 
 ### Debug logging
 
-The **Log** button in the control bar calls `debug_log.logger.set_enabled(on)`. When enabled, all seek/frame-step operations are logged to `~/vidmd_debug.log` with millisecond timestamps. The log is also written from VLC callbacks (on internal threads), so `_Logger` uses a `threading.Lock`. VLC's own C-level warnings are suppressed at file-descriptor level in `VideoWidget.__init__` (stderr redirected to devnull during `vlc.Instance()` construction).
+The **Log** button in the control bar calls `debug_log.logger.set_enabled(on)`. When enabled, seek/zoom operations are logged to `~/vidmd_debug.log` with millisecond timestamps. The log may be written from mpv callbacks (on internal threads), so `_Logger` uses a `threading.Lock`.

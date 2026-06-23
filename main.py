@@ -11,10 +11,13 @@ if sys.platform == 'win32':
     except Exception:
         ctypes.windll.user32.SetProcessDPIAware()
 
-    # Ensure libvlc.dll is findable on Python 3.8+ (os.add_dll_directory)
-    _vlc_dir = r'C:\Program Files\VideoLAN\VLC'
-    if os.path.isdir(_vlc_dir):
-        os.add_dll_directory(_vlc_dir)
+    # Ensure libmpv-2.dll is findable on Python 3.8+ (os.add_dll_directory).
+    # It ships in the project's lib/ folder; fall back to a system mpv install.
+    _lib_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+    for _d in (_lib_dir, r'C:\Program Files\mpv'):
+        if os.path.isdir(_d):
+            os.add_dll_directory(_d)
+            os.environ['PATH'] = _d + os.pathsep + os.environ.get('PATH', '')
 
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import Qt
@@ -33,8 +36,8 @@ def main():
     window = MainWindow()
     window.show()
 
-    # attach_vlc() and window flags must be applied after show() — valid HWND required
-    window.video_widget.attach_vlc()
+    # Window flags (always-on-top) require a valid HWND, so apply after show().
+    # The mpv render context is created lazily in VideoWidget.initializeGL().
     window.restore_window_flags()
 
     sys.exit(app.exec_())
