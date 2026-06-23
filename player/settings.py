@@ -35,6 +35,12 @@ class AppSettings:
     def set_theme(self, t: str):
         self._s.setValue('theme', t)
 
+    def always_on_top(self) -> bool:
+        return self._s.value('always_on_top', False, bool)
+
+    def set_always_on_top(self, v: bool):
+        self._s.setValue('always_on_top', v)
+
 
 class SettingsDialog(QDialog):
     def __init__(self, settings: AppSettings, parent=None):

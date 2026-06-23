@@ -34,7 +34,7 @@ class ControlBar(QWidget):
     log_toggled = pyqtSignal(bool)
     always_on_top_toggled = pyqtSignal(bool)
 
-    def __init__(self, initial_volume: int = 80, parent=None):
+    def __init__(self, initial_volume: int = 80, initial_always_on_top: bool = False, parent=None):
         super().__init__(parent)
         self._muted = False
 
@@ -93,6 +93,7 @@ class ControlBar(QWidget):
         self._btn_on_top.setToolTip('Always on top')
         self._btn_on_top.setFixedWidth(32)
         self._btn_on_top.setCheckable(True)
+        self._btn_on_top.setChecked(initial_always_on_top)
         self._btn_on_top.clicked.connect(self.always_on_top_toggled)
 
         spacer = QWidget()

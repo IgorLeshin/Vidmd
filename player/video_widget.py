@@ -2,7 +2,7 @@ import os
 import time
 import vlc
 from PyQt5.QtCore import Qt, QTimer, QObject, pyqtSignal, QPoint
-from PyQt5.QtWidgets import QWidget, QSizePolicy
+from PyQt5.QtWidgets import QWidget, QSizePolicy, QVBoxLayout
 
 from player import debug_log
 from player.debug_log import log
@@ -27,6 +27,29 @@ DECODE_STEP_MS = 22         # spacing between forward-decode next_frame() calls
 MAX_DECODE_FRAMES = 600     # safety cap on a single forward-decode span
 
 
+class _VLCHost(QWidget):
+    """Native child window that VLC renders into.
+
+    VLC subclasses the WndProc of whatever HWND it is given, which would block
+    all Qt mouse/keyboard events on that widget.  By isolating VLC in a
+    dedicated child we keep the parent VideoWidget's WndProc untouched, so Qt
+    events (wheel, mouse, keyboard) reach VideoWidget normally.
+    """
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_NativeWindow, True)
+        self.setAttribute(Qt.WA_PaintOnScreen, True)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.setStyleSheet('background: black;')
+
+    def paintEngine(self):
+        # VLC paints into this native window directly; Qt must not. Returning
+        # None suppresses the "QWidget::paintEngine: Should no longer be called"
+        # warning that WA_PaintOnScreen otherwise triggers.
+        return None
+
+
 class _VLCBridge(QObject):
     playing = pyqtSignal()
     paused = pyqtSignal()
@@ -43,13 +66,23 @@ class VideoWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
 
+        # Native so this widget owns a real HWND and is the Win32 *parent* of
+        # the VLC host. With video_set_mouse_input(False) VLC forwards unhandled
+        # mouse messages to that parent HWND, landing them here with proper Qt
+        # mouse grab — which is what makes click-drag panning work. NOT
+        # WA_PaintOnScreen: we don't paint video here, the child does.
         self.setAttribute(Qt.WA_NativeWindow, True)
-        self.setAttribute(Qt.WA_PaintOnScreen, True)
-        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
-        self.setAutoFillBackground(False)
         self.setStyleSheet('background: black;')
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumSize(320, 240)
+
+        # VLC renders into this child; its WndProc is subclassed by VLC while
+        # VideoWidget itself stays a normal Qt widget and receives all events.
+        self._vlc_host = _VLCHost(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._vlc_host)
 
         # libvlc writes stale-cache warnings to C stderr; redirect at fd level
         # so they don't pollute the console.
@@ -63,6 +96,14 @@ class VideoWidget(QWidget):
             os.close(_old_stderr)
             os.close(_devnull)
         self._player = self._instance.media_player_new()
+
+        # Tell VLC NOT to handle mouse/keyboard on its render window. On win32
+        # that makes VLC forward those events to the parent of its HWND
+        # (the _VLCHost's parent — this VideoWidget), so wheelEvent / mouse drag
+        # for zoom & pan actually fire. Without this VLC's subclassed WndProc
+        # swallows WM_MOUSEWHEEL entirely.
+        self._player.video_set_mouse_input(False)
+        self._player.video_set_key_input(False)
 
         # Bridge: VLC callbacks → Qt signals (must only call emit(), no VLC calls here)
         self._bridge = _VLCBridge(self)
@@ -124,7 +165,7 @@ class VideoWidget(QWidget):
 
     def attach_vlc(self):
         """Call after show() — winId() is only valid after the window is visible."""
-        self._player.set_hwnd(int(self.winId()))
+        self._player.set_hwnd(int(self._vlc_host.winId()))
 
     # ------------------------------------------------------------------ #
     # Video size caching
@@ -182,12 +223,27 @@ class VideoWidget(QWidget):
         self._op_timer.stop()
         self.current_path = path
         log('open_file(%s)' % path)
+        # Defer actual VLC operations to the next event-loop iteration so that
+        # any in-flight EndReached → Stopped VLC events finish before stop() is
+        # called; calling stop() from within that transition can deadlock.
+        QTimer.singleShot(0, lambda: self._start_playback(path))
+
+    def _start_playback(self, path: str):
+        if self.current_path != path:
+            return  # superseded by a newer open_file call
         self._player.stop()
         media = self._instance.media_new(path)
         self._player.set_media(media)
         self._player.play()
 
     def play(self):
+        if self._player.get_state() == vlc.State.Ended and self.current_path:
+            # After end-of-file the player stays in Ended state; play() alone
+            # won't restart it — re-set the media so VLC rewinds to the start.
+            self._cur_frame = -1
+            self._cached_pos_ms = -1.0
+            media = self._instance.media_new(self.current_path)
+            self._player.set_media(media)
         self._player.play()
 
     def pause(self):
@@ -501,10 +557,35 @@ class VideoWidget(QWidget):
     # Zoom / pan
     # ------------------------------------------------------------------ #
 
+    def _visible_region(self, zoom):
+        """Size (in *video* pixels) of the region shown at the given zoom.
+
+        Critical: the region's aspect ratio matches the VLC host window, NOT
+        the video. When a crop is active VLC stretches the cropped region to
+        fill its window ignoring aspect ratio; making crop_ar == host_ar means
+        that stretch is the identity, so the picture is never distorted. The
+        base (zoom == 1) region is the largest host-aspect rectangle that fits
+        inside the video frame ("cover" fit).
+        """
+        vw, vh = self._get_video_size()
+        if vw <= 0 or vh <= 0:
+            return 0.0, 0.0
+        hw = self._vlc_host.width() or 1
+        hh = self._vlc_host.height() or 1
+        target_ar = hw / hh
+        if (vw / vh) >= target_ar:
+            base_h = float(vh)
+            base_w = vh * target_ar
+        else:
+            base_w = float(vw)
+            base_h = vw / target_ar
+        return base_w / zoom, base_h / zoom
+
     def _apply_crop(self):
         if self._zoom <= 1.0:
             self._player.video_set_crop_geometry(None)
             self.setCursor(Qt.ArrowCursor)
+            log('crop: cleared (zoom<=1)')
             # Refresh paused frame after removing crop
             if not self._player.is_playing():
                 QTimer.singleShot(30, self._player.next_frame)
@@ -512,16 +593,23 @@ class VideoWidget(QWidget):
 
         vw, vh = self._get_video_size()
         if vw <= 0 or vh <= 0:
+            log('crop: skipped, video size unknown (%dx%d)' % (vw, vh))
             return
 
-        cw = max(1, int(vw / self._zoom))
-        ch = max(1, int(vh / self._zoom))
+        cw_f, ch_f = self._visible_region(self._zoom)
+        cw = max(1, min(vw, int(round(cw_f))))
+        ch = max(1, min(vh, int(round(ch_f))))
         cx = int(max(0.0, min(self._pan_x, vw - cw)))
         cy = int(max(0.0, min(self._pan_y, vh - ch)))
         self._pan_x = float(cx)
         self._pan_y = float(cy)
 
         crop_str = f'{cw}x{ch}+{cx}+{cy}'
+        hw = self._vlc_host.width()
+        hh = self._vlc_host.height()
+        log('crop: set "%s" | zoom=%.3f video=%dx%d (ar=%.4f) crop_ar=%.4f host=%dx%d (ar=%.4f)'
+            % (crop_str, self._zoom, vw, vh, vw / vh, cw / ch, hw, hh,
+               (hw / hh) if hh else 0.0))
         self._player.video_set_crop_geometry(crop_str)
 
         # VLC only renders on the next frame — for paused video we must force one
@@ -533,6 +621,8 @@ class VideoWidget(QWidget):
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
+        log('wheel: delta=%d pos=(%d,%d) widget=%dx%d zoom=%.3f'
+            % (delta, event.x(), event.y(), self.width(), self.height(), self._zoom))
         if delta == 0:
             return
 
@@ -553,20 +643,22 @@ class VideoWidget(QWidget):
         w = self.width() or 1
         h = self.height() or 1
 
-        # Keep the video pixel under the cursor stationary
-        old_vis_w = vw / old_zoom
-        old_vis_h = vh / old_zoom
+        # Keep the video pixel under the cursor stationary. The visible region
+        # maps onto the full host window, so widget pixel -> video pixel uses
+        # the host-aspect region size, not the raw video size.
+        old_vis_w, old_vis_h = self._visible_region(old_zoom)
         cursor_vx = self._pan_x + event.x() * old_vis_w / w
         cursor_vy = self._pan_y + event.y() * old_vis_h / h
 
-        new_vis_w = vw / self._zoom
-        new_vis_h = vh / self._zoom
+        new_vis_w, new_vis_h = self._visible_region(self._zoom)
         self._pan_x = cursor_vx - event.x() * new_vis_w / w
         self._pan_y = cursor_vy - event.y() * new_vis_h / h
 
         self._apply_crop()
 
     def mousePressEvent(self, event):
+        log('mousePress: button=%s pos=(%d,%d) zoom=%.3f'
+            % (event.button(), event.x(), event.y(), self._zoom))
         if event.button() == Qt.LeftButton and self._zoom > 1.0:
             self._drag_start = event.pos()
             self.setCursor(Qt.ClosedHandCursor)
@@ -577,6 +669,8 @@ class VideoWidget(QWidget):
         if self._drag_start is not None:
             dx = event.x() - self._drag_start.x()
             dy = event.y() - self._drag_start.y()
+            log('mouseMove(drag): pos=(%d,%d) d=(%d,%d) buttons=%s'
+                % (event.x(), event.y(), dx, dy, event.buttons()))
             self._drag_start = event.pos()
 
             vw, vh = self._get_video_size()
@@ -585,8 +679,7 @@ class VideoWidget(QWidget):
 
             w = self.width() or 1
             h = self.height() or 1
-            vis_w = vw / self._zoom
-            vis_h = vh / self._zoom
+            vis_w, vis_h = self._visible_region(self._zoom)
             self._pan_x -= dx * vis_w / w
             self._pan_y -= dy * vis_h / h
             self._apply_crop()
@@ -594,6 +687,8 @@ class VideoWidget(QWidget):
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        log('mouseRelease: button=%s pos=(%d,%d) was_dragging=%s'
+            % (event.button(), event.x(), event.y(), self._drag_start is not None))
         if self._drag_start is not None:
             self._drag_start = None
             self.setCursor(Qt.OpenHandCursor if self._zoom > 1.0 else Qt.ArrowCursor)
@@ -603,14 +698,3 @@ class VideoWidget(QWidget):
         if event.button() == Qt.LeftButton:
             self.double_clicked.emit()
 
-    # ------------------------------------------------------------------ #
-    # Paint
-    # ------------------------------------------------------------------ #
-
-    def paintEngine(self):
-        # WA_PaintOnScreen widgets must return None here, otherwise Qt prints
-        # "QWidget::paintEngine: Should no longer be called".
-        return None
-
-    def paintEvent(self, event):
-        pass  # VLC owns this surface; stylesheet provides black background

@@ -46,7 +46,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.video_widget, 1)
 
         # Control bar
-        self._control_bar = ControlBar(initial_volume=self._settings.volume())
+        self._control_bar = ControlBar(
+            initial_volume=self._settings.volume(),
+            initial_always_on_top=self._settings.always_on_top(),
+        )
         layout.addWidget(self._control_bar)
 
         # Frame saver (needs player + event manager)
@@ -113,7 +116,7 @@ class MainWindow(QMainWindow):
         vw._bridge.playing.connect(self._on_playing)
         vw._bridge.paused.connect(self._on_paused)
         vw._bridge.stopped.connect(self._on_stopped)
-        vw._bridge.end_reached.connect(self._on_stopped)
+        vw._bridge.end_reached.connect(self._on_end_reached)
         vw._bridge.length_changed.connect(self._update_status_bar)
         vw._bridge.error.connect(self._on_error)
         vw.position_updated.connect(self._on_position_updated)
@@ -171,12 +174,25 @@ class MainWindow(QMainWindow):
     def _on_paused(self):
         pass  # polling keeps running so progress bar still updates on seek
 
+    def _on_end_reached(self):
+        """Video reached end of file — stop polling but keep UI interactive so
+        the user can press Play to replay or seek back into the video."""
+        self.video_widget.stop_polling()
+        duration = self.video_widget.get_player().get_length()
+        if duration > 0:
+            self._control_bar.update_position(duration, duration)
+
     def _on_stopped(self):
         self.video_widget.stop_polling()
-        self._control_bar.reset()
-        self._filename_label.setText('No file loaded')
-        self._resolution_label.setText('')
-        self._fps_label.setText('')
+        # Only tear down the UI when there is no current file (i.e. an explicit
+        # Stop was requested via video_widget.stop() which clears current_path).
+        # A Stopped event that arrives while a new file is loading must not
+        # overwrite the already-set filename / progress.
+        if not self.video_widget.current_path:
+            self._control_bar.reset()
+            self._filename_label.setText('No file loaded')
+            self._resolution_label.setText('')
+            self._fps_label.setText('')
 
     def _on_stop_requested(self):
         self.video_widget.stop()
@@ -193,6 +209,10 @@ class MainWindow(QMainWindow):
         self._settings.set_volume(v)
 
     def _on_always_on_top_toggled(self, on: bool):
+        self._settings.set_always_on_top(on)
+        self._apply_always_on_top(on)
+
+    def _apply_always_on_top(self, on: bool):
         fn = ctypes.windll.user32.SetWindowPos
         fn.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p,
@@ -200,6 +220,10 @@ class MainWindow(QMainWindow):
             ctypes.c_uint,
         ]
         fn(int(self.winId()), -1 if on else -2, 0, 0, 0, 0, 0x0003)
+
+    def restore_window_flags(self):
+        if self._settings.always_on_top():
+            self._apply_always_on_top(True)
 
     def _on_log_toggled(self, on: bool):
         path = debug_log.logger.set_enabled(on)

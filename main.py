@@ -33,8 +33,9 @@ def main():
     window = MainWindow()
     window.show()
 
-    # attach_vlc() must be called after show() so winId() returns a valid HWND
+    # attach_vlc() and window flags must be applied after show() — valid HWND required
     window.video_widget.attach_vlc()
+    window.restore_window_flags()
 
     sys.exit(app.exec_())
 
