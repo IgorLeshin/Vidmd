@@ -1,9 +1,9 @@
-from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtCore import pyqtSignal, Qt
+from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout,
     QPushButton, QLabel, QSlider, QComboBox, QSizePolicy
 )
-from PyQt5.QtCore import Qt
 
 from player.progress_bar import ProgressBar
 
@@ -17,12 +17,8 @@ def _fmt_ms(ms: int) -> str:
     return f'{h}:{m:02d}:{s:02d}' if h else f'{m:02d}:{s:02d}'
 
 
-SPEEDS = [('0.5x', 0.5), ('1x', 1.0), ('1.5x', 1.5), ('2x', 2.0)]
-
-
 class ControlBar(QWidget):
-    play_clicked = pyqtSignal()
-    pause_clicked = pyqtSignal()
+    play_pause_clicked = pyqtSignal()
     stop_clicked = pyqtSignal()
     prev_frame_clicked = pyqtSignal()
     next_frame_clicked = pyqtSignal()
@@ -34,9 +30,11 @@ class ControlBar(QWidget):
     log_toggled = pyqtSignal(bool)
     always_on_top_toggled = pyqtSignal(bool)
 
-    def __init__(self, initial_volume: int = 80, initial_always_on_top: bool = False, parent=None):
+    def __init__(self, initial_volume: int = 80, initial_always_on_top: bool = False,
+                 initial_speeds=None, parent=None):
         super().__init__(parent)
         self._muted = False
+        self._speeds = list(initial_speeds) if initial_speeds else [('1x', 1.0)]
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 2, 4, 2)
@@ -57,26 +55,26 @@ class ControlBar(QWidget):
         row2 = QHBoxLayout()
         row2.setSpacing(4)
 
-        self._btn_prev_frame = QPushButton('|<')
-        self._btn_prev_frame.setToolTip('Previous frame (,)')
-        self._btn_prev_frame.setFixedWidth(32)
+        icon_font = QFont()
+        icon_font.setPointSize(12)
+
+        def _tbtn(symbol, tooltip, width):
+            b = QPushButton(symbol)
+            b.setToolTip(tooltip)
+            b.setFixedWidth(width)
+            b.setFont(icon_font)
+            return b
+
+        self._btn_prev_frame = _tbtn('⏮', 'Предыдущий кадр (,)', 40)
         self._btn_prev_frame.clicked.connect(self.prev_frame_clicked)
 
-        self._btn_play = QPushButton('Play')
-        self._btn_play.setFixedWidth(48)
-        self._btn_play.clicked.connect(self.play_clicked)
+        self._btn_play_pause = _tbtn('▶', 'Воспроизведение / Пауза (Пробел)', 54)
+        self._btn_play_pause.clicked.connect(self.play_pause_clicked)
 
-        self._btn_pause = QPushButton('Pause')
-        self._btn_pause.setFixedWidth(54)
-        self._btn_pause.clicked.connect(self.pause_clicked)
-
-        self._btn_stop = QPushButton('Stop')
-        self._btn_stop.setFixedWidth(48)
+        self._btn_stop = _tbtn('⏹', 'Стоп', 40)
         self._btn_stop.clicked.connect(self.stop_clicked)
 
-        self._btn_next_frame = QPushButton('>|')
-        self._btn_next_frame.setToolTip('Next frame (.)')
-        self._btn_next_frame.setFixedWidth(32)
+        self._btn_next_frame = _tbtn('⏭', 'Следующий кадр (.)', 40)
         self._btn_next_frame.clicked.connect(self.next_frame_clicked)
 
         self._btn_save = QPushButton('Save Frame')
@@ -113,13 +111,11 @@ class ControlBar(QWidget):
 
         speed_label = QLabel('Speed:')
         self._speed_combo = QComboBox()
-        for label, _ in SPEEDS:
-            self._speed_combo.addItem(label)
-        self._speed_combo.setCurrentIndex(1)  # 1x default
-        self._speed_combo.setFixedWidth(64)
+        self._speed_combo.setFixedWidth(68)
         self._speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+        self._populate_speed_combo(keep_speed=1.0)
 
-        for w in (self._btn_prev_frame, self._btn_play, self._btn_pause,
+        for w in (self._btn_prev_frame, self._btn_play_pause,
                   self._btn_stop, self._btn_next_frame, self._btn_save,
                   self._btn_log, self._btn_on_top,
                   spacer, vol_label, self._vol_slider, self._btn_mute,
@@ -142,6 +138,40 @@ class ControlBar(QWidget):
         self._progress.set_position_ms(0)
         self._time_label.setText('--:-- / --:--')
 
+    def set_playing_state(self, is_playing: bool):
+        self._btn_play_pause.setText('⏸' if is_playing else '▶')
+
+    def set_speeds(self, speeds):
+        current = self._current_speed()
+        self._speeds = list(speeds)
+        self._populate_speed_combo(keep_speed=current)
+
+    # ------------------------------------------------------------------ #
+    # Internal helpers
+    # ------------------------------------------------------------------ #
+
+    def _current_speed(self) -> float:
+        idx = self._speed_combo.currentIndex()
+        if 0 <= idx < len(self._speeds):
+            return self._speeds[idx][1]
+        return 1.0
+
+    def _populate_speed_combo(self, keep_speed: float = 1.0):
+        self._speed_combo.blockSignals(True)
+        self._speed_combo.clear()
+        best_idx = 0
+        best_diff = float('inf')
+        for i, (label, val) in enumerate(self._speeds):
+            self._speed_combo.addItem(label)
+            diff = abs(val - keep_speed)
+            if diff < best_diff:
+                best_diff = diff
+                best_idx = i
+        self._speed_combo.setCurrentIndex(best_idx)
+        self._speed_combo.blockSignals(False)
+        if self._speeds:
+            self.speed_changed.emit(self._speeds[best_idx][1])
+
     # ------------------------------------------------------------------ #
     # Internal slots
     # ------------------------------------------------------------------ #
@@ -155,5 +185,6 @@ class ControlBar(QWidget):
         self.mute_toggled.emit()
 
     def _on_speed_changed(self, idx: int):
-        _, rate = SPEEDS[idx]
-        self.speed_changed.emit(rate)
+        if 0 <= idx < len(self._speeds):
+            _, rate = self._speeds[idx]
+            self.speed_changed.emit(rate)

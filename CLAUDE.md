@@ -30,11 +30,11 @@ Vidmd is a Windows desktop video player built with PyQt5 + libmpv.
 |---|---|
 | `main.py` | Entry point. Sets per-monitor DPI awareness and adds the `lib/` DLL directory to `os.add_dll_directory` **before** importing Qt or mpv. |
 | `player/main_window.py` | Top-level window. Wires `VideoWidget`, `ControlBar`, `FrameSaver`, and `AppSettings` together via Qt signals. Handles drag & drop, status bar (filename / resolution / FPS), always-on-top toggle, keyboard shortcuts, and theme application. |
-| `player/video_widget.py` | mpv render surface (`QOpenGLWidget`). Owns the `mpv.MPV` instance and `MpvRenderContext`. Implements zoom/pan via mpv's `video-zoom` / `video-pan-x` / `video-pan-y` properties. Seek and frame-step delegate directly to mpv commands. |
-| `player/control_bar.py` | Transport buttons, progress bar, volume slider, speed combo, Log toggle, Always-on-top pin. Emits pure signals; has no reference to the player. |
+| `player/video_widget.py` | mpv render surface (`QOpenGLWidget`). Owns the `mpv.MPV` instance and `MpvRenderContext`. Implements zoom/pan via mpv's `video-zoom` / `video-pan-x` / `video-pan-y` properties. Seek and frame-step delegate directly to mpv commands. `open_file(path, demuxer_format=None)` accepts an optional lavf demuxer hint and always emits `playing` after loading to guarantee UI sync. |
+| `player/control_bar.py` | Transport buttons (Unicode symbols ⏮ ▶/⏸ ⏹ ⏭), progress bar, volume slider, speed combo, Log toggle, Always-on-top pin. Emits pure signals; has no reference to the player. Play and pause are merged into a single `play_pause_clicked` signal; `set_playing_state(bool)` flips the button icon. Speed list is configurable: passed as `initial_speeds` and updated at runtime via `set_speeds()`. |
 | `player/progress_bar.py` | `QSlider` subclass that distinguishes user-initiated seeks from programmatic position updates. |
 | `player/frame_saver.py` | Captures the current frame via mpv's `screenshot-to-file` command. Supports PNG, JPEG, and WebP. |
-| `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, and theme. Also hosts `SettingsDialog`. |
+| `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, theme, and speed list (persisted as JSON). Also hosts `SettingsDialog` which includes a speed editor (add / edit / remove / reset to defaults). |
 | `player/theme.py` | Dark / light / auto theme. Reads the Windows registry to detect the system setting; applies the Fusion style with a custom dark palette or the stock Fusion palette for light mode. |
 | `player/debug_log.py` | Thread-safe on/off debug logger. Disabled by default; toggled from the Log button in the control bar. Appends to `~/vidmd_debug.log` with millisecond timestamps relative to the moment logging was turned on. |
 
@@ -87,6 +87,10 @@ Bound in `MainWindow._bind_shortcuts()` via `QShortcut` so they work even when t
 | `Escape` | Exit full screen |
 | `Ctrl+O` | Open file dialog |
 | `Ctrl+0` | Reset zoom |
+
+### Drag & drop file validation
+
+`MainWindow.dropEvent` checks the dropped file against `_KNOWN_VIDEO_EXTS` (a frozenset of known extensions). If the extension is unknown, `_probe_video_content()` reads the first 16 bytes and checks for magic signatures (MP4/MOV `ftyp`, MKV `\x1a\x45\xdf\xa3`, AVI `RIFF…AVI `, MPEG-PS `\x00\x00\x01\xba`, FLV `FLV\x01`, WMV `\x30\x26\xb2\x75`). Files that fail both checks are rejected with a status-bar message. The optional `demuxer_format` string is forwarded to `VideoWidget.open_file()` for formats whose extension is ambiguous (e.g. `.m`/`.mp` → `mp4`).
 
 ### Always on top
 

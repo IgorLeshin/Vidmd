@@ -166,7 +166,7 @@ class VideoWidget(QOpenGLWidget):
     # Playback controls
     # ------------------------------------------------------------------ #
 
-    def open_file(self, path: str):
+    def open_file(self, path: str, demuxer_format: str = None):
         self.current_path = path
         self._zoom = 1.0
         self._pan_x = 0.0
@@ -175,14 +175,23 @@ class VideoWidget(QOpenGLWidget):
         self._video_h = 0
         self._fps = 0.0
         self._duration_ms = 0
-        log('open_file(%s)' % path)
+        log('open_file(%s) demuxer=%s' % (path, demuxer_format))
         self._apply_view()
         try:
-            self._mpv.play(path)
+            if demuxer_format:
+                self._mpv.command('loadfile', path, 'replace', 0,
+                                  f'demuxer-lavf-format={demuxer_format}')
+            else:
+                self._mpv.play(path)
             self._mpv.pause = False
         except Exception as e:
             log('open_file error: %r' % e)
             self._bridge.error.emit()
+            return
+        # The `pause` property observer doesn't fire when mpv was idle with
+        # pause=False (no property change), so `_on_playing` would never be
+        # called. Emit directly here to guarantee UI updates on every file open.
+        self._bridge.playing.emit()
 
     def play(self):
         try:

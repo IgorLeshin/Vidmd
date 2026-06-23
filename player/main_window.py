@@ -5,7 +5,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout,
-    QAction, QFileDialog, QLabel, QStatusBar, QShortcut
+    QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog
 )
 
 from player.video_widget import VideoWidget
@@ -19,6 +19,38 @@ VIDEO_FILTER = (
     'Video Files (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
     '*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg);;All Files (*)'
 )
+
+_KNOWN_VIDEO_EXTS = frozenset({
+    '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm',
+    '.ts', '.m2ts', '.m4v', '.3gp', '.ogv', '.mpg', '.mpeg',
+    '.m2v', '.mts', '.vob', '.rm', '.rmvb', '.divx', '.xvid',
+})
+
+
+def _probe_video_content(path: str) -> bool:
+    import mimetypes
+    mime, _ = mimetypes.guess_type(path)
+    if mime and mime.startswith('video/'):
+        return True
+    try:
+        with open(path, 'rb') as f:
+            h = f.read(16)
+        n = len(h)
+        if n >= 8 and h[4:8] in (b'ftyp', b'wide', b'mdat', b'moov'):
+            return True  # MP4 / MOV / M4V
+        if n >= 4 and h[:4] == b'\x1a\x45\xdf\xa3':
+            return True  # MKV / WebM
+        if n >= 12 and h[:4] == b'RIFF' and h[8:12] == b'AVI ':
+            return True  # AVI
+        if n >= 4 and h[:4] in (b'\x00\x00\x01\xba', b'\x00\x00\x01\xb3'):
+            return True  # MPEG-PS / MPEG video
+        if n >= 4 and h[:4] == b'FLV\x01':
+            return True  # FLV
+        if n >= 4 and h[:4] == b'\x30\x26\xb2\x75':
+            return True  # WMV / ASF
+    except OSError:
+        pass
+    return False
 
 
 class MainWindow(QMainWindow):
@@ -49,6 +81,7 @@ class MainWindow(QMainWindow):
         self._control_bar = ControlBar(
             initial_volume=self._settings.volume(),
             initial_always_on_top=self._settings.always_on_top(),
+            initial_speeds=self._settings.speeds(),
         )
         layout.addWidget(self._control_bar)
 
@@ -119,8 +152,7 @@ class MainWindow(QMainWindow):
         vw.double_clicked.connect(self.toggle_fullscreen)
 
         # ControlBar → player
-        cb.play_clicked.connect(vw.play)
-        cb.pause_clicked.connect(vw.pause)
+        cb.play_pause_clicked.connect(self._toggle_play_pause)
         cb.stop_clicked.connect(self._on_stop_requested)
         cb.prev_frame_clicked.connect(vw.prev_frame)
         cb.next_frame_clicked.connect(vw.next_frame)
@@ -165,21 +197,24 @@ class MainWindow(QMainWindow):
 
     def _on_playing(self):
         self.video_widget.start_polling()
+        self._control_bar.set_playing_state(True)
         self._update_status_bar()
 
     def _on_paused(self):
-        pass  # polling keeps running so progress bar still updates on seek
+        self._control_bar.set_playing_state(False)
 
     def _on_end_reached(self):
         """Video reached end of file — stop polling but keep UI interactive so
         the user can press Play to replay or seek back into the video."""
         self.video_widget.stop_polling()
+        self._control_bar.set_playing_state(False)
         duration = self.video_widget.duration_ms()
         if duration > 0:
             self._control_bar.update_position(duration, duration)
 
     def _on_stopped(self):
         self.video_widget.stop_polling()
+        self._control_bar.set_playing_state(False)
         # Only tear down the UI when there is no current file (i.e. an explicit
         # Stop was requested via video_widget.stop() which clears current_path).
         # A Stopped event that arrives while a new file is loading must not
@@ -260,12 +295,29 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, event):
         urls = event.mimeData().urls()
-        if urls:
-            path = urls[0].toLocalFile()
-            if path:
-                self._settings.set_last_directory(os.path.dirname(path))
-                self.video_widget.open_file(path)
-                event.acceptProposedAction()
+        if not urls:
+            return
+        path = urls[0].toLocalFile()
+        if not path:
+            return
+
+        ext = os.path.splitext(path)[1].lower()
+        demuxer_format = None
+
+        if ext not in _KNOWN_VIDEO_EXTS:
+            if _probe_video_content(path):
+                pass  # magic bytes confirm video
+            elif ext in ('.m', '.mp'):
+                demuxer_format = 'mp4'  # treat as MP4 per requirement
+            else:
+                self._status_bar.showMessage(
+                    f'Файл не распознан как видео: {os.path.basename(path)}', 4000)
+                event.ignore()
+                return
+
+        self._settings.set_last_directory(os.path.dirname(path))
+        self.video_widget.open_file(path, demuxer_format=demuxer_format)
+        event.acceptProposedAction()
 
     # ------------------------------------------------------------------ #
     # Fullscreen
@@ -291,7 +343,8 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self):
         dlg = SettingsDialog(self._settings, parent=self)
-        dlg.exec_()
+        if dlg.exec_() == QDialog.Accepted:
+            self._control_bar.set_speeds(self._settings.speeds())
 
     # ------------------------------------------------------------------ #
     # Status bar
