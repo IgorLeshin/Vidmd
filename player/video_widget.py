@@ -1,4 +1,5 @@
 import math
+import time
 
 import mpv
 from PyQt5.QtCore import Qt, QTimer, QObject, pyqtSignal, QPoint
@@ -60,6 +61,14 @@ class VideoWidget(QOpenGLWidget):
         self._pan_x: float = 0.0
         self._pan_y: float = 0.0
         self._drag_start: QPoint = None
+
+        # Frame-step state. Frame stepping (esp. backward) goes through
+        # command_async so the Qt thread never blocks inside libmpv. A single
+        # step may be in flight at a time; further requests (auto-repeat / fast
+        # clicking) are dropped until it completes, which prevents the GUI from
+        # freezing when back-steps arrive faster than mpv can service them.
+        self._step_in_flight: bool = False
+        self._step_started: float = 0.0
 
         # Cached media info (filled by property observers)
         self._duration_ms: int = 0
@@ -214,16 +223,43 @@ class VideoWidget(QOpenGLWidget):
         self._bridge.stopped.emit()
 
     def next_frame(self):
-        try:
-            self._mpv.command('frame-step')
-        except Exception:
-            pass
+        self._frame_step('frame-step')
 
     def prev_frame(self):
+        self._frame_step('frame-back-step')
+
+    def _frame_step(self, cmd: str):
+        # frame-back-step in particular involves a backward seek + re-decode and
+        # can take tens of ms; running it synchronously on the Qt thread (and
+        # piling up under key auto-repeat) froze the UI. Issue it async and let
+        # at most one step be outstanding.
+        if self._step_in_flight:
+            stuck = time.monotonic() - self._step_started
+            if stuck < 2.0:
+                log('frame-step drop %s (in flight %.0fms)' % (cmd, stuck * 1000))
+                return
+            # Watchdog: a previous step never reported completion. Don't lock the
+            # feature out forever — log it (this is the smoking gun if mpv wedges)
+            # and allow a new step.
+            log('frame-step WATCHDOG: %s never completed (%.0fms), forcing new'
+                % (cmd, stuck * 1000))
+        self._step_in_flight = True
+        self._step_started = time.monotonic()
+        log('frame-step issue %s zoom=%.3f pos=%dms' % (cmd, self._zoom, self.position_ms()))
         try:
-            self._mpv.command('frame-back-step')
-        except Exception:
-            pass
+            self._mpv.command_async(cmd, callback=self._on_step_done)
+        except Exception as e:
+            self._step_in_flight = False
+            log('frame-step error %s: %r' % (cmd, e))
+
+    def _on_step_done(self, error, result):
+        # Runs on mpv's event thread: only thread-safe work (logging + flag).
+        elapsed = (time.monotonic() - self._step_started) * 1000.0
+        if error:
+            log('frame-step done ERROR after %.1fms: %r' % (elapsed, error))
+        else:
+            log('frame-step done %.1fms' % elapsed)
+        self._step_in_flight = False
 
     def seek_to_position(self, ms: int):
         try:

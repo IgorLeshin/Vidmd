@@ -60,10 +60,11 @@ mpv handles all seek and frame-step operations natively:
 
 - `seek_forward(ms)` / `seek_backward(ms)` → `mpv.command('seek', ±s, 'relative', 'exact')`
 - `seek_to_position(ms)` → `mpv.command('seek', s, 'absolute', 'exact')`
-- `next_frame()` → `mpv.command('frame-step')`
-- `prev_frame()` → `mpv.command('frame-back-step')`
+- `next_frame()` / `prev_frame()` → `_frame_step('frame-step' / 'frame-back-step')`
 
 The complex coalescing queue and multi-stage `_goto_frame_paused` logic from the old VLC backend are gone — mpv's internal scheduler handles coalescing and backward seeks reliably.
+
+Frame stepping goes through `mpv.command_async` so the Qt thread never blocks inside libmpv (`frame-back-step` involves a backward seek + re-decode and can take tens of ms). At most one step is outstanding at a time, tracked by `_step_in_flight` / `_step_started`: further requests (key auto-repeat, fast clicking) are dropped until it completes, preventing the GUI from freezing when back-steps arrive faster than mpv can service them. The `_on_step_done` callback runs on mpv's event thread and only does thread-safe work (logging + clearing the flag). A 2-second watchdog forces a new step if a previous one never reported completion, so the feature can't lock out permanently.
 
 ### Zoom / pan
 
