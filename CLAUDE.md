@@ -29,12 +29,12 @@ Vidmd is a Windows desktop video player built with PyQt5 + libmpv.
 | File | Role |
 |---|---|
 | `main.py` | Entry point. Sets per-monitor DPI awareness and adds the `lib/` DLL directory to `os.add_dll_directory` **before** importing Qt or mpv. |
-| `player/main_window.py` | Top-level window. Wires `VideoWidget`, `ControlBar`, `FrameSaver`, and `AppSettings` together via Qt signals. Handles drag & drop, status bar (filename / resolution / FPS), always-on-top toggle, keyboard shortcuts, and theme application. |
+| `player/main_window.py` | Top-level window. Wires `VideoWidget`, `ControlBar`, `FrameSaver`, and `AppSettings` together via Qt signals. Handles drag & drop, status bar (filename / resolution / FPS), always-on-top toggle, keyboard shortcuts, theme application, and frame walk timer. The menu bar has a corner widget with three buttons: **Кадр** (save frame, `Ctrl+S`), **Log** (debug log toggle), and **📌** (always-on-top pin). |
 | `player/video_widget.py` | mpv render surface (`QOpenGLWidget`). Owns the `mpv.MPV` instance and `MpvRenderContext`. Implements zoom/pan via mpv's `video-zoom` / `video-pan-x` / `video-pan-y` properties. Seek and frame-step delegate directly to mpv commands. `open_file(path, demuxer_format=None)` accepts an optional lavf demuxer hint and always emits `playing` after loading to guarantee UI sync. |
-| `player/control_bar.py` | Transport buttons (Unicode symbols ⏮ ▶/⏸ ⏹ ⏭), progress bar, volume slider, speed combo, Log toggle, Always-on-top pin. Emits pure signals; has no reference to the player. Play and pause are merged into a single `play_pause_clicked` signal; `set_playing_state(bool)` flips the button icon. Speed list is configurable: passed as `initial_speeds` and updated at runtime via `set_speeds()`. |
+| `player/control_bar.py` | Transport buttons (Unicode symbols ⏮ ▶/⏸ ⏹ ⏭), progress bar, volume/mute controls, speed combo, and a **frame walk** block (◀◀ / ▶▶ toggle buttons + interval combo). Emits pure signals; has no reference to the player. Play and pause are merged into a single `play_pause_clicked` signal; `set_playing_state(bool)` flips the button icon. Speed list is configurable via `initial_speeds` / `set_speeds()`. Frame interval list is configurable via `initial_frame_intervals` / `set_frame_intervals()`; `reset_frame_walk()` stops the walk visually without emitting signals. |
 | `player/progress_bar.py` | `QSlider` subclass that distinguishes user-initiated seeks from programmatic position updates. |
 | `player/frame_saver.py` | Captures the current frame via mpv's `screenshot-to-file` command. Supports PNG, JPEG, and WebP. |
-| `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, theme, and speed list (persisted as JSON). Also hosts `SettingsDialog` which includes a speed editor (add / edit / remove / reset to defaults). |
+| `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, theme, speed list, and frame interval list (all persisted as JSON). Also hosts `SettingsDialog` (speed editor + frame interval editor, both with add / edit / remove / reset to defaults) and `_IntervalDialog` (fps-or-ms input with live preview). |
 | `player/theme.py` | Dark / light / auto theme. Reads the Windows registry to detect the system setting; applies the Fusion style with a custom dark palette or the stock Fusion palette for light mode. |
 | `player/debug_log.py` | Thread-safe on/off debug logger. Disabled by default; toggled from the Log button in the control bar. Appends to `~/vidmd_debug.log` with millisecond timestamps relative to the moment logging was turned on. |
 
@@ -66,6 +66,14 @@ The complex coalescing queue and multi-stage `_goto_frame_paused` logic from the
 
 Frame stepping goes through `mpv.command_async` so the Qt thread never blocks inside libmpv (`frame-back-step` involves a backward seek + re-decode and can take tens of ms). At most one step is outstanding at a time, tracked by `_step_in_flight` / `_step_started`: further requests (key auto-repeat, fast clicking) are dropped until it completes, preventing the GUI from freezing when back-steps arrive faster than mpv can service them. The `_on_step_done` callback runs on mpv's event thread and only does thread-safe work (logging + clearing the flag). A 2-second watchdog forces a new step if a previous one never reported completion, so the feature can't lock out permanently.
 
+### Frame walk
+
+The **frame walk** feature plays through the video frame-by-frame at a configurable rate without using mpv's normal playback speed. Two toggle buttons (◀◀ / ▶▶) in the control bar start/stop auto-walk in the respective direction; they are mutually exclusive. The interval combo box sets the step rate (e.g. "2 fps" = 500 ms between steps).
+
+`MainWindow` drives frame walk with a `QTimer` (`_fw_timer`). Each timeout calls `video_widget.prev_frame()` or `next_frame()` depending on `_fw_direction`. `_stop_frame_walk()` stops the timer and calls `ControlBar.reset_frame_walk()` to uncheck both buttons visually. Frame walk is automatically stopped on: user seek, play/pause toggle (play), file load, stop, and end-of-file.
+
+The interval list is persisted in `AppSettings.frame_intervals()` as JSON and editable via `SettingsDialog`. `_IntervalDialog` lets the user enter a value in fps or ms with a live ms-preview label.
+
 ### Zoom / pan
 
 `VideoWidget` stores `_zoom` (linear, 1.0–8.0), `_pan_x`, `_pan_y` (fractions of window size, matching mpv's units). `_apply_view()` converts `_zoom` to `video-zoom = log2(_zoom)` and sets `video-pan-x` / `video-pan-y` directly on the mpv instance. `_clamp_pan()` limits pan so the picture can't be dragged fully off-screen. `Ctrl+0` resets zoom. Drag-to-pan is active when `_zoom > 1.0`.
@@ -88,6 +96,7 @@ Bound in `MainWindow._bind_shortcuts()` via `QShortcut` so they work even when t
 | `Escape` | Exit full screen |
 | `Ctrl+O` | Open file dialog |
 | `Ctrl+0` | Reset zoom |
+| `Ctrl+S` | Save current frame |
 
 ### Drag & drop file validation
 
