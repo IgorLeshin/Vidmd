@@ -1,5 +1,4 @@
 from PyQt5.QtCore import pyqtSignal, Qt
-from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout,
     QPushButton, QLabel, QSlider, QComboBox, QSizePolicy
@@ -22,19 +21,20 @@ class ControlBar(QWidget):
     stop_clicked = pyqtSignal()
     prev_frame_clicked = pyqtSignal()
     next_frame_clicked = pyqtSignal()
-    save_frame_clicked = pyqtSignal()
     seeked = pyqtSignal(int)       # ms
     volume_changed = pyqtSignal(int)
     mute_toggled = pyqtSignal()
     speed_changed = pyqtSignal(float)
-    log_toggled = pyqtSignal(bool)
-    always_on_top_toggled = pyqtSignal(bool)
+    frame_walk_fwd = pyqtSignal(bool)
+    frame_walk_bwd = pyqtSignal(bool)
+    frame_interval_changed = pyqtSignal(float)  # ms
 
-    def __init__(self, initial_volume: int = 80, initial_always_on_top: bool = False,
-                 initial_speeds=None, parent=None):
+    def __init__(self, initial_volume: int = 80,
+                 initial_speeds=None, initial_frame_intervals=None, parent=None):
         super().__init__(parent)
         self._muted = False
         self._speeds = list(initial_speeds) if initial_speeds else [('1x', 1.0)]
+        self._fw_intervals = list(initial_frame_intervals) if initial_frame_intervals else [('2 fps', 500.0)]
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 2, 4, 2)
@@ -51,48 +51,49 @@ class ControlBar(QWidget):
         row1.addWidget(self._time_label)
         outer.addLayout(row1)
 
-        # Row 2: transport buttons + volume + speed
+        # Row 2: transport + frame walk + volume + speed
         row2 = QHBoxLayout()
         row2.setSpacing(4)
-
-        icon_font = QFont()
-        icon_font.setPointSize(12)
 
         def _tbtn(symbol, tooltip, width):
             b = QPushButton(symbol)
             b.setToolTip(tooltip)
             b.setFixedWidth(width)
-            b.setFont(icon_font)
             return b
 
-        self._btn_prev_frame = _tbtn('⏮', 'Предыдущий кадр (,)', 40)
+        self._btn_prev_frame = _tbtn('⏮', 'Предыдущий кадр (,)', 36)
         self._btn_prev_frame.clicked.connect(self.prev_frame_clicked)
 
-        self._btn_play_pause = _tbtn('▶', 'Воспроизведение / Пауза (Пробел)', 54)
+        self._btn_play_pause = _tbtn('▶', 'Воспроизведение / Пауза (Пробел)', 44)
         self._btn_play_pause.clicked.connect(self.play_pause_clicked)
 
-        self._btn_stop = _tbtn('⏹', 'Стоп', 40)
+        self._btn_stop = _tbtn('⏹', 'Стоп', 36)
         self._btn_stop.clicked.connect(self.stop_clicked)
 
-        self._btn_next_frame = _tbtn('⏭', 'Следующий кадр (.)', 40)
+        self._btn_next_frame = _tbtn('⏭', 'Следующий кадр (.)', 36)
         self._btn_next_frame.clicked.connect(self.next_frame_clicked)
 
-        self._btn_save = QPushButton('Save Frame')
-        self._btn_save.setToolTip('Save current frame to disk')
-        self._btn_save.clicked.connect(self.save_frame_clicked)
+        # Frame walk block
+        fw_label = QLabel('Frame:')
 
-        self._btn_log = QPushButton('Log')
-        self._btn_log.setToolTip('Enable debug logging of seek / frame-step')
-        self._btn_log.setFixedWidth(40)
-        self._btn_log.setCheckable(True)
-        self._btn_log.clicked.connect(self.log_toggled)
+        self._btn_fw_bwd = QPushButton('◀◀')
+        self._btn_fw_bwd.setToolTip('Автоход назад по кадрам')
+        self._btn_fw_bwd.setFixedWidth(36)
+        self._btn_fw_bwd.setCheckable(True)
 
-        self._btn_on_top = QPushButton('📌')
-        self._btn_on_top.setToolTip('Always on top')
-        self._btn_on_top.setFixedWidth(32)
-        self._btn_on_top.setCheckable(True)
-        self._btn_on_top.setChecked(initial_always_on_top)
-        self._btn_on_top.clicked.connect(self.always_on_top_toggled)
+        self._fw_combo = QComboBox()
+        self._fw_combo.setFixedWidth(85)
+        self._fw_combo.currentIndexChanged.connect(self._on_fw_interval_changed)
+        self._populate_fw_combo()
+
+        self._btn_fw_fwd = QPushButton('▶▶')
+        self._btn_fw_fwd.setToolTip('Автоход вперёд по кадрам')
+        self._btn_fw_fwd.setFixedWidth(36)
+        self._btn_fw_fwd.setCheckable(True)
+
+        # Connect after both buttons are created so mutual exclusion works
+        self._btn_fw_bwd.clicked.connect(self._on_fw_bwd_clicked)
+        self._btn_fw_fwd.clicked.connect(self._on_fw_fwd_clicked)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -115,12 +116,21 @@ class ControlBar(QWidget):
         self._speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         self._populate_speed_combo(keep_speed=1.0)
 
-        for w in (self._btn_prev_frame, self._btn_play_pause,
-                  self._btn_stop, self._btn_next_frame, self._btn_save,
-                  self._btn_log, self._btn_on_top,
-                  spacer, vol_label, self._vol_slider, self._btn_mute,
-                  speed_label, self._speed_combo):
-            row2.addWidget(w)
+        row2.addWidget(self._btn_prev_frame)
+        row2.addWidget(self._btn_play_pause)
+        row2.addWidget(self._btn_stop)
+        row2.addWidget(self._btn_next_frame)
+        row2.addSpacing(12)
+        row2.addWidget(fw_label)
+        row2.addWidget(self._btn_fw_bwd)
+        row2.addWidget(self._fw_combo)
+        row2.addWidget(self._btn_fw_fwd)
+        row2.addWidget(spacer)
+        row2.addWidget(vol_label)
+        row2.addWidget(self._vol_slider)
+        row2.addWidget(self._btn_mute)
+        row2.addWidget(speed_label)
+        row2.addWidget(self._speed_combo)
 
         outer.addLayout(row2)
 
@@ -145,6 +155,26 @@ class ControlBar(QWidget):
         current = self._current_speed()
         self._speeds = list(speeds)
         self._populate_speed_combo(keep_speed=current)
+
+    def set_frame_intervals(self, intervals):
+        current = self.current_frame_interval_ms()
+        self._fw_intervals = list(intervals)
+        self._populate_fw_combo(keep_ms=current)
+
+    def reset_frame_walk(self):
+        """Stop frame walk visually without emitting signals (called by MainWindow)."""
+        self._btn_fw_fwd.blockSignals(True)
+        self._btn_fw_bwd.blockSignals(True)
+        self._btn_fw_fwd.setChecked(False)
+        self._btn_fw_bwd.setChecked(False)
+        self._btn_fw_fwd.blockSignals(False)
+        self._btn_fw_bwd.blockSignals(False)
+
+    def current_frame_interval_ms(self) -> float:
+        idx = self._fw_combo.currentIndex()
+        if 0 <= idx < len(self._fw_intervals):
+            return self._fw_intervals[idx][1]
+        return 500.0
 
     # ------------------------------------------------------------------ #
     # Internal helpers
@@ -172,9 +202,45 @@ class ControlBar(QWidget):
         if self._speeds:
             self.speed_changed.emit(self._speeds[best_idx][1])
 
+    def _populate_fw_combo(self, keep_ms: float = None):
+        if keep_ms is None:
+            keep_ms = 500.0
+        self._fw_combo.blockSignals(True)
+        self._fw_combo.clear()
+        best_idx = 0
+        best_diff = float('inf')
+        for i, (label, ms) in enumerate(self._fw_intervals):
+            self._fw_combo.addItem(label)
+            diff = abs(ms - keep_ms)
+            if diff < best_diff:
+                best_diff = diff
+                best_idx = i
+        self._fw_combo.setCurrentIndex(best_idx)
+        self._fw_combo.blockSignals(False)
+        if self._fw_intervals:
+            self.frame_interval_changed.emit(self._fw_intervals[best_idx][1])
+
     # ------------------------------------------------------------------ #
     # Internal slots
     # ------------------------------------------------------------------ #
+
+    def _on_fw_fwd_clicked(self, checked: bool):
+        if checked:
+            self._btn_fw_bwd.blockSignals(True)
+            self._btn_fw_bwd.setChecked(False)
+            self._btn_fw_bwd.blockSignals(False)
+        self.frame_walk_fwd.emit(checked)
+
+    def _on_fw_bwd_clicked(self, checked: bool):
+        if checked:
+            self._btn_fw_fwd.blockSignals(True)
+            self._btn_fw_fwd.setChecked(False)
+            self._btn_fw_fwd.blockSignals(False)
+        self.frame_walk_bwd.emit(checked)
+
+    def _on_fw_interval_changed(self, idx: int):
+        if 0 <= idx < len(self._fw_intervals):
+            self.frame_interval_changed.emit(self._fw_intervals[idx][1])
 
     def _on_volume_changed(self, v: int):
         self.volume_changed.emit(v)

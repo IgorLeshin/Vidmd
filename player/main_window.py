@@ -1,11 +1,11 @@
 import ctypes
 import os
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout,
-    QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog, QPushButton
 )
 
 from player.video_widget import VideoWidget
@@ -80,8 +80,8 @@ class MainWindow(QMainWindow):
         # Control bar
         self._control_bar = ControlBar(
             initial_volume=self._settings.volume(),
-            initial_always_on_top=self._settings.always_on_top(),
             initial_speeds=self._settings.speeds(),
+            initial_frame_intervals=self._settings.frame_intervals(),
         )
         layout.addWidget(self._control_bar)
 
@@ -97,6 +97,11 @@ class MainWindow(QMainWindow):
         self._status_bar.addWidget(self._filename_label, 1)
         self._status_bar.addPermanentWidget(self._resolution_label)
         self._status_bar.addPermanentWidget(self._fps_label)
+
+        # Frame walk timer
+        self._fw_timer = QTimer(self)
+        self._fw_timer.timeout.connect(self._fw_step)
+        self._fw_direction = 1   # 1 = forward, -1 = backward
 
         self._build_menus()
         self._bind_signals()
@@ -133,6 +138,32 @@ class MainWindow(QMainWindow):
         settings_act.triggered.connect(self._open_settings)
         view_menu.addAction(settings_act)
 
+        # Corner widget: Save Frame, Log, Always-on-top
+        corner = QWidget()
+        corner_layout = QHBoxLayout(corner)
+        corner_layout.setContentsMargins(0, 1, 4, 1)
+        corner_layout.setSpacing(2)
+
+        self._save_btn = QPushButton('Кадр')
+        self._save_btn.setToolTip('Сохранить текущий кадр (Ctrl+S)')
+        self._save_btn.setFixedWidth(52)
+
+        self._log_btn = QPushButton('Log')
+        self._log_btn.setToolTip('Включить debug-лог')
+        self._log_btn.setFixedWidth(38)
+        self._log_btn.setCheckable(True)
+
+        self._pin_btn = QPushButton('📌')
+        self._pin_btn.setToolTip('Поверх всех окон')
+        self._pin_btn.setFixedWidth(30)
+        self._pin_btn.setCheckable(True)
+        self._pin_btn.setChecked(self._settings.always_on_top())
+
+        corner_layout.addWidget(self._save_btn)
+        corner_layout.addWidget(self._log_btn)
+        corner_layout.addWidget(self._pin_btn)
+        mb.setCornerWidget(corner, Qt.TopRightCorner)
+
     # ------------------------------------------------------------------ #
     # Signal wiring
     # ------------------------------------------------------------------ #
@@ -156,13 +187,19 @@ class MainWindow(QMainWindow):
         cb.stop_clicked.connect(self._on_stop_requested)
         cb.prev_frame_clicked.connect(vw.prev_frame)
         cb.next_frame_clicked.connect(vw.next_frame)
-        cb.save_frame_clicked.connect(lambda: self._frame_saver.save_frame(self))
         cb.seeked.connect(vw.seek_to_position)
+        cb.seeked.connect(self._on_user_seek)
         cb.volume_changed.connect(self._on_volume_changed)
         cb.mute_toggled.connect(vw.toggle_mute)
         cb.speed_changed.connect(vw.set_rate)
-        cb.log_toggled.connect(self._on_log_toggled)
-        cb.always_on_top_toggled.connect(self._on_always_on_top_toggled)
+        cb.frame_walk_fwd.connect(self._on_fw_fwd)
+        cb.frame_walk_bwd.connect(self._on_fw_bwd)
+        cb.frame_interval_changed.connect(self._on_fw_interval)
+
+        # Corner widget buttons
+        self._save_btn.clicked.connect(lambda: self._frame_saver.save_frame(self))
+        self._log_btn.clicked.connect(self._on_log_toggled)
+        self._pin_btn.clicked.connect(self._on_always_on_top_toggled)
 
         # Frame saver feedback
         self._frame_saver.save_complete.connect(
@@ -190,6 +227,7 @@ class MainWindow(QMainWindow):
         sc('<', self.video_widget.prev_frame)
         sc('>', self.video_widget.next_frame)
         sc('Ctrl+0', self.video_widget.reset_zoom)
+        sc('Ctrl+S', self._save_btn.click)
 
     # ------------------------------------------------------------------ #
     # Slots
@@ -208,6 +246,7 @@ class MainWindow(QMainWindow):
         the user can press Play to replay or seek back into the video."""
         self.video_widget.stop_polling()
         self._control_bar.set_playing_state(False)
+        self._stop_frame_walk()
         duration = self.video_widget.duration_ms()
         if duration > 0:
             self._control_bar.update_position(duration, duration)
@@ -215,6 +254,7 @@ class MainWindow(QMainWindow):
     def _on_stopped(self):
         self.video_widget.stop_polling()
         self._control_bar.set_playing_state(False)
+        self._stop_frame_walk()
         # Only tear down the UI when there is no current file (i.e. an explicit
         # Stop was requested via video_widget.stop() which clears current_path).
         # A Stopped event that arrives while a new file is loading must not
@@ -226,6 +266,7 @@ class MainWindow(QMainWindow):
             self._fps_label.setText('')
 
     def _on_stop_requested(self):
+        self._stop_frame_walk()
         self.video_widget.stop()
 
     def _on_error(self):
@@ -264,10 +305,43 @@ class MainWindow(QMainWindow):
         else:
             self._status_bar.showMessage('Logging stopped', 4000)
 
+    def _on_user_seek(self, _ms: int):
+        self._stop_frame_walk()
+
+    def _on_fw_fwd(self, checked: bool):
+        if checked:
+            self._fw_direction = 1
+            self._fw_timer.start(int(self._control_bar.current_frame_interval_ms()))
+        else:
+            self._fw_timer.stop()
+
+    def _on_fw_bwd(self, checked: bool):
+        if checked:
+            self._fw_direction = -1
+            self._fw_timer.start(int(self._control_bar.current_frame_interval_ms()))
+        else:
+            self._fw_timer.stop()
+
+    def _on_fw_interval(self, ms: float):
+        if self._fw_timer.isActive():
+            self._fw_timer.setInterval(int(ms))
+
+    def _fw_step(self):
+        if self._fw_direction > 0:
+            self.video_widget.next_frame()
+        else:
+            self.video_widget.prev_frame()
+
+    def _stop_frame_walk(self):
+        if self._fw_timer.isActive():
+            self._fw_timer.stop()
+            self._control_bar.reset_frame_walk()
+
     def _toggle_play_pause(self):
         if self.video_widget.is_playing():
             self.video_widget.pause()
         else:
+            self._stop_frame_walk()
             self.video_widget.play()
 
     # ------------------------------------------------------------------ #
@@ -281,6 +355,7 @@ class MainWindow(QMainWindow):
         )
         if path:
             self._settings.set_last_directory(os.path.dirname(path))
+            self._stop_frame_walk()
             self.video_widget.open_file(path)
 
     # ------------------------------------------------------------------ #
@@ -316,6 +391,7 @@ class MainWindow(QMainWindow):
                 return
 
         self._settings.set_last_directory(os.path.dirname(path))
+        self._stop_frame_walk()
         self.video_widget.open_file(path, demuxer_format=demuxer_format)
         event.acceptProposedAction()
 
@@ -345,6 +421,7 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self._settings, parent=self)
         if dlg.exec_() == QDialog.Accepted:
             self._control_bar.set_speeds(self._settings.speeds())
+            self._control_bar.set_frame_intervals(self._settings.frame_intervals())
 
     # ------------------------------------------------------------------ #
     # Status bar

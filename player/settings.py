@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import (
     QApplication, QDialog, QFormLayout, QSpinBox,
     QDialogButtonBox, QComboBox, QListWidget,
     QHBoxLayout, QPushButton, QVBoxLayout, QWidget, QInputDialog,
+    QRadioButton, QDoubleSpinBox, QLabel,
 )
 
 from player.theme import THEMES, THEME_AUTO, apply as apply_theme
@@ -15,6 +16,15 @@ _DEFAULT_SPEEDS = [
     ('1x', 1.0),
     ('1.5x', 1.5),
     ('2x', 2.0),
+]
+
+DEFAULT_FRAME_INTERVALS = [
+    ('1 fps',   1000.0),
+    ('2 fps',    500.0),
+    ('4 fps',    250.0),
+    ('200 ms',   200.0),
+    ('500 ms',   500.0),
+    ('1000 ms', 1000.0),
 ]
 
 
@@ -69,6 +79,107 @@ class AppSettings:
     def set_speeds(self, speeds):
         self._s.setValue('speeds', json.dumps(speeds))
 
+    def frame_intervals(self):
+        raw = self._s.value('frame_intervals', None, str)
+        if raw:
+            try:
+                data = json.loads(raw)
+                return [(str(item[0]), float(item[1])) for item in data]
+            except Exception:
+                pass
+        return list(DEFAULT_FRAME_INTERVALS)
+
+    def set_frame_intervals(self, intervals):
+        self._s.setValue('frame_intervals', json.dumps(intervals))
+
+
+class _IntervalDialog(QDialog):
+    def __init__(self, ms: float = 500.0, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Интервал кадров')
+
+        self._rb_fps = QRadioButton('fps')
+        self._rb_ms  = QRadioButton('ms')
+        self._spin   = QDoubleSpinBox()
+        self._spin.setDecimals(1)
+        self._preview_label = QLabel()
+
+        # Determine initial mode: use fps if the value is a "round" fps number
+        fps_candidate = round(1000.0 / ms, 1) if ms > 0 else 2.0
+        use_fps = (ms >= 50 and abs(fps_candidate - round(fps_candidate)) < 0.05)
+
+        if use_fps:
+            self._rb_fps.setChecked(True)
+            self._spin.setRange(0.1, 60.0)
+            self._spin.setSingleStep(0.5)
+            self._spin.setValue(fps_candidate)
+        else:
+            self._rb_ms.setChecked(True)
+            self._spin.setRange(50.0, 10000.0)
+            self._spin.setSingleStep(50.0)
+            self._spin.setValue(ms)
+
+        self._update_preview()
+        self._rb_fps.toggled.connect(self._on_mode_changed)
+        self._spin.valueChanged.connect(self._update_preview)
+
+        mode_widget = QWidget()
+        mode_row = QHBoxLayout(mode_widget)
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_row.addWidget(self._rb_fps)
+        mode_row.addWidget(self._rb_ms)
+        mode_row.addStretch()
+
+        form = QFormLayout()
+        form.addRow('Единица:', mode_widget)
+        form.addRow('Значение:', self._spin)
+        form.addRow('→ интервал:', self._preview_label)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+        self.setMinimumWidth(300)
+
+    def _on_mode_changed(self, fps_checked: bool):
+        self._spin.blockSignals(True)
+        if fps_checked:
+            cur_ms = self._spin.value()
+            self._spin.setRange(0.1, 60.0)
+            self._spin.setSingleStep(0.5)
+            fps = min(60.0, max(0.1, 1000.0 / cur_ms if cur_ms > 0 else 2.0))
+            self._spin.setValue(round(fps, 1))
+        else:
+            cur_fps = self._spin.value()
+            self._spin.setRange(50.0, 10000.0)
+            self._spin.setSingleStep(50.0)
+            ms = min(10000.0, max(50.0, 1000.0 / cur_fps if cur_fps > 0 else 500.0))
+            self._spin.setValue(round(ms))
+        self._spin.blockSignals(False)
+        self._update_preview()
+
+    def _update_preview(self):
+        if self._rb_fps.isChecked():
+            fps = self._spin.value()
+            ms = 1000.0 / fps if fps > 0 else 0.0
+            self._preview_label.setText(f'{ms:.0f} ms между кадрами')
+        else:
+            ms = self._spin.value()
+            self._preview_label.setText(f'{ms:.0f} ms между кадрами')
+
+    def result_interval(self) -> tuple:
+        if self._rb_fps.isChecked():
+            fps = self._spin.value()
+            ms = 1000.0 / fps if fps > 0 else 500.0
+            label = f'{fps:g} fps'
+        else:
+            ms = self._spin.value()
+            label = f'{ms:g} ms'
+        return label, ms
+
 
 class SettingsDialog(QDialog):
     def __init__(self, settings: AppSettings, parent=None):
@@ -77,6 +188,7 @@ class SettingsDialog(QDialog):
         self._settings = settings
         self._original_theme = settings.theme()
         self._speeds = list(settings.speeds())
+        self._intervals = list(settings.frame_intervals())
 
         self._spin = QSpinBox()
         self._spin.setRange(100, 60000)
@@ -92,6 +204,7 @@ class SettingsDialog(QDialog):
         self._theme_combo.setCurrentIndex(idx)
         self._theme_combo.currentIndexChanged.connect(self._on_theme_preview)
 
+        # Speed list
         self._speed_list = QListWidget()
         self._speed_list.setFixedHeight(130)
         self._speed_list.itemDoubleClicked.connect(self._edit_speed)
@@ -117,10 +230,37 @@ class SettingsDialog(QDialog):
         speed_widget = QWidget()
         speed_widget.setLayout(speed_box)
 
+        # Frame interval list
+        self._fi_list = QListWidget()
+        self._fi_list.setFixedHeight(130)
+        self._fi_list.itemDoubleClicked.connect(self._edit_interval)
+        self._refresh_fi_list()
+
+        fi_add = QPushButton('Добавить')
+        fi_edit = QPushButton('Изменить')
+        fi_remove = QPushButton('Удалить')
+        fi_reset = QPushButton('По умолчанию')
+        fi_add.clicked.connect(self._add_interval)
+        fi_edit.clicked.connect(self._edit_interval)
+        fi_remove.clicked.connect(self._remove_interval)
+        fi_reset.clicked.connect(self._reset_intervals)
+
+        fi_btns = QHBoxLayout()
+        for b in (fi_add, fi_edit, fi_remove, fi_reset):
+            fi_btns.addWidget(b)
+
+        fi_box = QVBoxLayout()
+        fi_box.setSpacing(4)
+        fi_box.addWidget(self._fi_list)
+        fi_box.addLayout(fi_btns)
+        fi_widget = QWidget()
+        fi_widget.setLayout(fi_box)
+
         layout = QFormLayout(self)
         layout.addRow('Шаг перемотки:', self._spin)
         layout.addRow('Тема:', self._theme_combo)
         layout.addRow('Скорости:', speed_widget)
+        layout.addRow('Интервалы кадров:', fi_widget)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save_and_accept)
@@ -128,6 +268,10 @@ class SettingsDialog(QDialog):
         layout.addRow(buttons)
 
         self.setMinimumWidth(380)
+
+    # ------------------------------------------------------------------ #
+    # Speed list
+    # ------------------------------------------------------------------ #
 
     def _refresh_speed_list(self):
         row = self._speed_list.currentRow()
@@ -172,6 +316,51 @@ class SettingsDialog(QDialog):
         self._speeds = list(_DEFAULT_SPEEDS)
         self._refresh_speed_list()
 
+    # ------------------------------------------------------------------ #
+    # Frame interval list
+    # ------------------------------------------------------------------ #
+
+    def _refresh_fi_list(self):
+        row = self._fi_list.currentRow()
+        self._fi_list.clear()
+        for label, _ms in self._intervals:
+            self._fi_list.addItem(label)
+        if 0 <= row < self._fi_list.count():
+            self._fi_list.setCurrentRow(row)
+
+    def _add_interval(self):
+        dlg = _IntervalDialog(parent=self)
+        if dlg.exec_() == QDialog.Accepted:
+            label, ms = dlg.result_interval()
+            self._intervals.append((label, ms))
+            self._intervals.sort(key=lambda x: x[1])
+            self._refresh_fi_list()
+
+    def _edit_interval(self, *_):
+        idx = self._fi_list.currentRow()
+        if idx < 0:
+            return
+        _, ms = self._intervals[idx]
+        dlg = _IntervalDialog(ms=ms, parent=self)
+        if dlg.exec_() == QDialog.Accepted:
+            label, ms = dlg.result_interval()
+            self._intervals[idx] = (label, ms)
+            self._intervals.sort(key=lambda x: x[1])
+            self._refresh_fi_list()
+
+    def _remove_interval(self):
+        idx = self._fi_list.currentRow()
+        if idx < 0 or len(self._intervals) <= 1:
+            return
+        self._intervals.pop(idx)
+        self._refresh_fi_list()
+
+    def _reset_intervals(self):
+        self._intervals = list(DEFAULT_FRAME_INTERVALS)
+        self._refresh_fi_list()
+
+    # ------------------------------------------------------------------ #
+
     def _on_theme_preview(self):
         apply_theme(QApplication.instance(), self._theme_combo.currentData())
 
@@ -179,6 +368,7 @@ class SettingsDialog(QDialog):
         self._settings.set_seek_step_ms(self._spin.value())
         self._settings.set_theme(self._theme_combo.currentData())
         self._settings.set_speeds(self._speeds)
+        self._settings.set_frame_intervals(self._intervals)
         self.accept()
 
     def reject(self):
