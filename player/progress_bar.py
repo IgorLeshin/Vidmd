@@ -1,4 +1,4 @@
-from PyQt5.QtWidgets import QSlider, QStyle
+from PyQt5.QtWidgets import QSlider, QStyle, QStyleOptionSlider
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QPainter, QColor
 
@@ -15,6 +15,14 @@ class ProgressBar(QSlider):
         self.setMaximum(0)
         self.setEnabled(False)
         self.setFixedHeight(20)
+
+    def _groove_geometry(self):
+        """Return (left, width) of the slider groove in widget coordinates."""
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        gr = self.style().subControlRect(
+            QStyle.CC_Slider, opt, QStyle.SC_SliderGroove, self)
+        return gr.left(), max(1, gr.width())
 
     def set_position_ms(self, ms: int):
         if not self._user_seeking:
@@ -40,11 +48,11 @@ class ProgressBar(QSlider):
         if mx <= 0:
             return
         painter = QPainter(self)
-        W = self.width()
+        gl, gw = self._groove_geometry()
         STRIP_Y, STRIP_H, TICK_W = 2, 4, 3
 
         def x(ms):
-            return QStyle.sliderPositionFromValue(0, mx, ms, W)
+            return gl + QStyle.sliderPositionFromValue(0, mx, ms, gw)
 
         if a is not None and b is not None:
             xa, xb = x(a), x(b)
@@ -60,8 +68,9 @@ class ProgressBar(QSlider):
         painter.end()
 
     def _value_from_pos(self, x: int) -> int:
+        gl, gw = self._groove_geometry()
         return QStyle.sliderValueFromPosition(
-            self.minimum(), self.maximum(), x, self.width()
+            self.minimum(), self.maximum(), x - gl, gw
         )
 
     def mousePressEvent(self, event):

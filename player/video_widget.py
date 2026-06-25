@@ -152,6 +152,7 @@ class VideoWidget(QOpenGLWidget):
         def _on_h(_name, value):
             if value:
                 self._video_h = int(value)
+                self._bridge.length_changed.emit()
 
         @m.property_observer('container-fps')
         def _on_fps(_name, value):
@@ -397,8 +398,6 @@ class VideoWidget(QOpenGLWidget):
         self._apply_view()
 
     def _apply_view(self):
-        if self._mpv is None:
-            return
         z = math.log2(self._zoom) if self._zoom > 0 else 0.0
         try:
             self._mpv.video_zoom = z

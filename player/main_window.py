@@ -113,7 +113,7 @@ class MainWindow(QMainWindow):
         self._bind_signals()
         self._bind_shortcuts()
 
-        # Apply saved volume to VLC after everything is wired
+        # Apply saved volume after everything is wired
         self.video_widget.set_volume(self._settings.volume())
 
     # ------------------------------------------------------------------ #
@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         vw = self.video_widget
         cb = self._control_bar
 
-        # VLC events → UI
+        # mpv events → UI
         vw._bridge.playing.connect(self._on_playing)
         vw._bridge.paused.connect(self._on_paused)
         vw._bridge.stopped.connect(self._on_stopped)
@@ -258,6 +258,9 @@ class MainWindow(QMainWindow):
             # AB loop (обе метки): mpv обрабатывает нативно, EOF сюда не должен дойти.
             if self._marker_a_ms is not None and self._marker_b_ms is not None:
                 return
+            # Frame walk manages its own loop boundaries; don't call play() under it.
+            if self._fw_timer.isActive():
+                return
             # Простой loop: перематываем вручную в начало (или к метке A)
             in_pt = self._marker_a_ms if self._marker_a_ms is not None else 0
             self.video_widget.seek_to_position(in_pt)
@@ -280,6 +283,7 @@ class MainWindow(QMainWindow):
         # A Stopped event that arrives while a new file is loading must not
         # overwrite the already-set filename / progress.
         if not self.video_widget.current_path:
+            self._reset_markers()
             self._control_bar.reset()
             self._filename_label.setText('No file loaded')
             self._resolution_label.setText('')
@@ -357,7 +361,8 @@ class MainWindow(QMainWindow):
         if (self._loop_on
                 and self._marker_a_ms is not None
                 and self._marker_b_ms is not None):
-            vw.set_ab_loop(self._marker_a_ms, self._marker_b_ms)
+            vw.set_ab_loop(min(self._marker_a_ms, self._marker_b_ms),
+                           max(self._marker_a_ms, self._marker_b_ms))
         else:
             vw.clear_ab_loop()
 

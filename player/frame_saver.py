@@ -15,9 +15,9 @@ class FrameSaver(QObject):
         self._vw = video_widget
 
     def save_frame(self, parent_widget):
-        mpv = self._vw.get_mpv()
-        if mpv is None or self._vw.position_ms() <= 0 and not self._vw.current_path:
+        if not self._vw.current_path:
             return
+        mpv = self._vw.get_mpv()
 
         path, _ = QFileDialog.getSaveFileName(
             parent_widget,
