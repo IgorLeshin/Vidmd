@@ -28,6 +28,9 @@ class ControlBar(QWidget):
     frame_walk_fwd = pyqtSignal(bool)
     frame_walk_bwd = pyqtSignal(bool)
     frame_interval_changed = pyqtSignal(float)  # ms
+    loop_toggled = pyqtSignal(bool)
+    marker_a_clicked = pyqtSignal()
+    marker_b_clicked = pyqtSignal()
 
     def __init__(self, initial_volume: int = 80,
                  initial_speeds=None, initial_frame_intervals=None, parent=None):
@@ -72,6 +75,25 @@ class ControlBar(QWidget):
 
         self._btn_next_frame = _tbtn('⏭', 'Следующий кадр (.)', 36)
         self._btn_next_frame.clicked.connect(self.next_frame_clicked)
+
+        # Loop + AB markers block
+        self._btn_loop = QPushButton('↺')
+        self._btn_loop.setToolTip('Зациклить воспроизведение')
+        self._btn_loop.setFixedWidth(32)
+        self._btn_loop.setCheckable(True)
+        self._btn_loop.clicked.connect(lambda checked: self.loop_toggled.emit(checked))
+
+        self._btn_marker_a = QPushButton('A')
+        self._btn_marker_a.setToolTip('Установить/сбросить метку A  ( [ )')
+        self._btn_marker_a.setFixedWidth(28)
+        self._btn_marker_a.setCheckable(True)
+        self._btn_marker_a.clicked.connect(self.marker_a_clicked)
+
+        self._btn_marker_b = QPushButton('B')
+        self._btn_marker_b.setToolTip('Установить/сбросить метку B  ( ] )')
+        self._btn_marker_b.setFixedWidth(28)
+        self._btn_marker_b.setCheckable(True)
+        self._btn_marker_b.clicked.connect(self.marker_b_clicked)
 
         # Frame walk block
         fw_label = QLabel('Frame:')
@@ -120,6 +142,11 @@ class ControlBar(QWidget):
         row2.addWidget(self._btn_play_pause)
         row2.addWidget(self._btn_stop)
         row2.addWidget(self._btn_next_frame)
+        row2.addSpacing(8)
+        row2.addWidget(self._btn_loop)
+        row2.addSpacing(4)
+        row2.addWidget(self._btn_marker_a)
+        row2.addWidget(self._btn_marker_b)
         row2.addSpacing(12)
         row2.addWidget(fw_label)
         row2.addWidget(self._btn_fw_bwd)
@@ -169,6 +196,24 @@ class ControlBar(QWidget):
         self._btn_fw_bwd.setChecked(False)
         self._btn_fw_fwd.blockSignals(False)
         self._btn_fw_bwd.blockSignals(False)
+
+    def set_loop_state(self, on: bool):
+        self._btn_loop.blockSignals(True)
+        self._btn_loop.setChecked(on)
+        self._btn_loop.blockSignals(False)
+
+    def set_marker_a_state(self, on: bool):
+        self._btn_marker_a.blockSignals(True)
+        self._btn_marker_a.setChecked(on)
+        self._btn_marker_a.blockSignals(False)
+
+    def set_marker_b_state(self, on: bool):
+        self._btn_marker_b.blockSignals(True)
+        self._btn_marker_b.setChecked(on)
+        self._btn_marker_b.blockSignals(False)
+
+    def update_markers(self, a_ms: 'int | None', b_ms: 'int | None'):
+        self._progress.set_markers(a_ms, b_ms)
 
     def current_frame_interval_ms(self) -> float:
         idx = self._fw_combo.currentIndex()

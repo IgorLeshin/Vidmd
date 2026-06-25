@@ -29,10 +29,10 @@ Vidmd is a Windows desktop video player built with PyQt5 + libmpv.
 | File | Role |
 |---|---|
 | `main.py` | Entry point. Sets per-monitor DPI awareness and adds the `lib/` DLL directory to `os.add_dll_directory` **before** importing Qt or mpv. |
-| `player/main_window.py` | Top-level window. Wires `VideoWidget`, `ControlBar`, `FrameSaver`, and `AppSettings` together via Qt signals. Handles drag & drop, status bar (filename / resolution / FPS), always-on-top toggle, keyboard shortcuts, theme application, and frame walk timer. The menu bar has a corner widget with three buttons: **Кадр** (save frame, `Ctrl+S`), **Log** (debug log toggle), and **📌** (always-on-top pin). |
-| `player/video_widget.py` | mpv render surface (`QOpenGLWidget`). Owns the `mpv.MPV` instance and `MpvRenderContext`. Implements zoom/pan via mpv's `video-zoom` / `video-pan-x` / `video-pan-y` properties. Seek and frame-step delegate directly to mpv commands. `open_file(path, demuxer_format=None)` accepts an optional lavf demuxer hint and always emits `playing` after loading to guarantee UI sync. |
-| `player/control_bar.py` | Transport buttons (Unicode symbols ⏮ ▶/⏸ ⏹ ⏭), progress bar, volume/mute controls, speed combo, and a **frame walk** block (◀◀ / ▶▶ toggle buttons + interval combo). Emits pure signals; has no reference to the player. Play and pause are merged into a single `play_pause_clicked` signal; `set_playing_state(bool)` flips the button icon. Speed list is configurable via `initial_speeds` / `set_speeds()`. Frame interval list is configurable via `initial_frame_intervals` / `set_frame_intervals()`; `reset_frame_walk()` stops the walk visually without emitting signals. |
-| `player/progress_bar.py` | `QSlider` subclass that distinguishes user-initiated seeks from programmatic position updates. |
+| `player/main_window.py` | Top-level window. Wires `VideoWidget`, `ControlBar`, `FrameSaver`, and `AppSettings` together via Qt signals. Handles drag & drop, status bar (filename / resolution / FPS), always-on-top toggle, keyboard shortcuts, theme application, frame walk timer, and loop/AB-marker logic. The menu bar has a corner widget with three buttons: **Кадр** (save frame, `Ctrl+S`), **Log** (debug log toggle), and **📌** (always-on-top pin). |
+| `player/video_widget.py` | mpv render surface (`QOpenGLWidget`). Owns the `mpv.MPV` instance and `MpvRenderContext`. Implements zoom/pan via mpv's `video-zoom` / `video-pan-x` / `video-pan-y` properties. Seek and frame-step delegate directly to mpv commands. `open_file(path, demuxer_format=None)` accepts an optional lavf demuxer hint and always emits `playing` after loading to guarantee UI sync. `set_ab_loop(a_ms, b_ms)` / `clear_ab_loop()` set mpv's `ab_loop_a` / `ab_loop_b` properties for native AB-loop. |
+| `player/control_bar.py` | Transport buttons (Unicode symbols ⏮ ▶/⏸ ⏹ ⏭), progress bar, volume/mute controls, speed combo, a **frame walk** block (◀◀ / ▶▶ toggle buttons + interval combo), and a **loop/AB-marker** block (↺ loop toggle + **A** / **B** marker buttons). Emits pure signals; has no reference to the player. Play and pause are merged into a single `play_pause_clicked` signal; `set_playing_state(bool)` flips the button icon. Speed list is configurable via `initial_speeds` / `set_speeds()`. Frame interval list is configurable via `initial_frame_intervals` / `set_frame_intervals()`; `reset_frame_walk()` stops the walk visually without emitting signals. Loop/marker state is set via `set_loop_state(bool)`, `set_marker_a_state(bool)`, `set_marker_b_state(bool)`; marker positions on the progress bar are updated via `update_markers(a_ms, b_ms)`. |
+| `player/progress_bar.py` | `QSlider` subclass that distinguishes user-initiated seeks from programmatic position updates. Overrides `paintEvent` to draw A/B marker decorations: an amber strip between both markers when both are set, or a green tick (A) / red tick (B) when only one is set. `set_markers(a_ms, b_ms)` updates the decoration and triggers a repaint. |
 | `player/frame_saver.py` | Captures the current frame via mpv's `screenshot-to-file` command. Supports PNG, JPEG, and WebP. |
 | `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, theme, speed list, and frame interval list (all persisted as JSON). Also hosts `SettingsDialog` (speed editor + frame interval editor, both with add / edit / remove / reset to defaults) and `_IntervalDialog` (fps-or-ms input with live preview). |
 | `player/theme.py` | Dark / light / auto theme. Reads the Windows registry to detect the system setting; applies the Fusion style with a custom dark palette or the stock Fusion palette for light mode. |
@@ -74,6 +74,18 @@ The **frame walk** feature plays through the video frame-by-frame at a configura
 
 The interval list is persisted in `AppSettings.frame_intervals()` as JSON and editable via `SettingsDialog`. `_IntervalDialog` lets the user enter a value in fps or ms with a live ms-preview label.
 
+### Loop / AB markers
+
+The **↺ loop** button toggles continuous playback looping. It works in three modes:
+
+- **Simple loop** (no markers set): when end-of-file is reached, `MainWindow._on_end_reached` seeks back to position 0 (or marker A if only A is set) and resumes playback.
+- **AB loop** (both markers set): `VideoWidget.set_ab_loop(a_ms, b_ms)` delegates to mpv's native `ab_loop_a` / `ab_loop_b` properties, so mpv handles the loop boundary entirely without polling.
+- **Loop + frame walk**: `_fw_step` checks loop boundaries manually (threshold `_FW_BOUNDARY_MS = 50 ms`). When the walk reaches the out-point it seeks to the in-point and sets `_fw_just_wrapped = True` to skip the next boundary check (avoids double-wrap on the tick immediately after the seek).
+
+The **A** and **B** buttons (`[` / `]`) set or clear the respective marker at the current playback position. Clicking an already-set marker clears it. `_apply_loop_to_mpv()` is called whenever loop state or marker values change; it either activates the native AB loop or clears it. Markers and loop state are reset on Stop and on file load.
+
+`ProgressBar.set_markers(a_ms, b_ms)` triggers a `paintEvent` repaint: if both markers are set, an amber strip spans the region between them; if only one is set, a 3-px green (A) or red (B) tick is drawn at its position.
+
 ### Zoom / pan
 
 `VideoWidget` stores `_zoom` (linear, 1.0–8.0), `_pan_x`, `_pan_y` (fractions of window size, matching mpv's units). `_apply_view()` converts `_zoom` to `video-zoom = log2(_zoom)` and sets `video-pan-x` / `video-pan-y` directly on the mpv instance. `_clamp_pan()` limits pan so the picture can't be dragged fully off-screen. `Ctrl+0` resets zoom. Drag-to-pan is active when `_zoom > 1.0`.
@@ -97,6 +109,8 @@ Bound in `MainWindow._bind_shortcuts()` via `QShortcut` so they work even when t
 | `Ctrl+O` | Open file dialog |
 | `Ctrl+0` | Reset zoom |
 | `Ctrl+S` | Save current frame |
+| `[` | Set / clear marker A |
+| `]` | Set / clear marker B |
 
 ### Drag & drop file validation
 

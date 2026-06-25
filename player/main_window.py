@@ -102,6 +102,12 @@ class MainWindow(QMainWindow):
         self._fw_timer = QTimer(self)
         self._fw_timer.timeout.connect(self._fw_step)
         self._fw_direction = 1   # 1 = forward, -1 = backward
+        self._fw_just_wrapped = False
+
+        # Loop + AB markers state
+        self._loop_on = False
+        self._marker_a_ms: int | None = None
+        self._marker_b_ms: int | None = None
 
         self._build_menus()
         self._bind_signals()
@@ -195,6 +201,9 @@ class MainWindow(QMainWindow):
         cb.frame_walk_fwd.connect(self._on_fw_fwd)
         cb.frame_walk_bwd.connect(self._on_fw_bwd)
         cb.frame_interval_changed.connect(self._on_fw_interval)
+        cb.loop_toggled.connect(self._on_loop_toggled)
+        cb.marker_a_clicked.connect(self._on_marker_a_clicked)
+        cb.marker_b_clicked.connect(self._on_marker_b_clicked)
 
         # Corner widget buttons
         self._save_btn.clicked.connect(lambda: self._frame_saver.save_frame(self))
@@ -228,6 +237,8 @@ class MainWindow(QMainWindow):
         sc('>', self.video_widget.next_frame)
         sc('Ctrl+0', self.video_widget.reset_zoom)
         sc('Ctrl+S', self._save_btn.click)
+        sc('[', self._on_marker_a_clicked)
+        sc(']', self._on_marker_b_clicked)
 
     # ------------------------------------------------------------------ #
     # Slots
@@ -242,8 +253,17 @@ class MainWindow(QMainWindow):
         self._control_bar.set_playing_state(False)
 
     def _on_end_reached(self):
-        """Video reached end of file — stop polling but keep UI interactive so
-        the user can press Play to replay or seek back into the video."""
+        """Video reached end of file."""
+        if self._loop_on:
+            # AB loop (обе метки): mpv обрабатывает нативно, EOF сюда не должен дойти.
+            if self._marker_a_ms is not None and self._marker_b_ms is not None:
+                return
+            # Простой loop: перематываем вручную в начало (или к метке A)
+            in_pt = self._marker_a_ms if self._marker_a_ms is not None else 0
+            self.video_widget.seek_to_position(in_pt)
+            self.video_widget.play()
+            return
+        # Loop выключен — стандартное поведение
         self.video_widget.stop_polling()
         self._control_bar.set_playing_state(False)
         self._stop_frame_walk()
@@ -267,6 +287,7 @@ class MainWindow(QMainWindow):
 
     def _on_stop_requested(self):
         self._stop_frame_walk()
+        self._reset_markers()
         self.video_widget.stop()
 
     def _on_error(self):
@@ -326,13 +347,89 @@ class MainWindow(QMainWindow):
         if self._fw_timer.isActive():
             self._fw_timer.setInterval(int(ms))
 
-    def _fw_step(self):
-        if self._fw_direction > 0:
-            self.video_widget.next_frame()
+    def _on_loop_toggled(self, on: bool):
+        self._loop_on = on
+        self._apply_loop_to_mpv()
+
+    def _apply_loop_to_mpv(self):
+        vw = self.video_widget
+        if (self._loop_on
+                and self._marker_a_ms is not None
+                and self._marker_b_ms is not None):
+            vw.set_ab_loop(self._marker_a_ms, self._marker_b_ms)
         else:
-            self.video_widget.prev_frame()
+            vw.clear_ab_loop()
+
+    def _on_marker_a_clicked(self):
+        if self._marker_a_ms is not None:
+            self._marker_a_ms = None
+        else:
+            self._marker_a_ms = self.video_widget.position_ms()
+        self._control_bar.set_marker_a_state(self._marker_a_ms is not None)
+        self._control_bar.update_markers(self._marker_a_ms, self._marker_b_ms)
+        self._apply_loop_to_mpv()
+
+    def _on_marker_b_clicked(self):
+        if self._marker_b_ms is not None:
+            self._marker_b_ms = None
+        else:
+            self._marker_b_ms = self.video_widget.position_ms()
+        self._control_bar.set_marker_b_state(self._marker_b_ms is not None)
+        self._control_bar.update_markers(self._marker_a_ms, self._marker_b_ms)
+        self._apply_loop_to_mpv()
+
+    def _reset_markers(self):
+        self._marker_a_ms = None
+        self._marker_b_ms = None
+        self._fw_just_wrapped = False
+        self._control_bar.set_marker_a_state(False)
+        self._control_bar.set_marker_b_state(False)
+        self._control_bar.update_markers(None, None)
+        self._apply_loop_to_mpv()
+
+    _FW_BOUNDARY_MS = 50  # threshold to detect start/end boundary during frame walk
+
+    def _fw_step(self):
+        vw = self.video_widget
+
+        # Skip boundary check on the tick immediately after a wrap seek
+        if self._fw_just_wrapped:
+            self._fw_just_wrapped = False
+            if self._fw_direction > 0:
+                vw.next_frame()
+            else:
+                vw.prev_frame()
+            return
+
+        if self._fw_direction > 0:
+            if self._loop_on:
+                pos = vw.position_ms()
+                both = self._marker_a_ms is not None and self._marker_b_ms is not None
+                out_pt = (max(self._marker_a_ms, self._marker_b_ms) if both
+                          else vw.duration_ms())
+                if out_pt > 0 and pos >= out_pt - self._FW_BOUNDARY_MS:
+                    in_pt = min(self._marker_a_ms, self._marker_b_ms) if both else 0
+                    vw.seek_to_position(in_pt)
+                    self._fw_just_wrapped = True
+                    return
+            vw.next_frame()
+        else:
+            if self._loop_on:
+                pos = vw.position_ms()
+                both = self._marker_a_ms is not None and self._marker_b_ms is not None
+                in_pt = (min(self._marker_a_ms, self._marker_b_ms) if both
+                         else (self._marker_a_ms if self._marker_a_ms is not None else 0))
+                if pos <= in_pt + self._FW_BOUNDARY_MS:
+                    out_pt = (max(self._marker_a_ms, self._marker_b_ms) if both
+                              else vw.duration_ms())
+                    if out_pt > 0:
+                        vw.seek_to_position(out_pt)
+                        self._fw_just_wrapped = True
+                    return
+            vw.prev_frame()
 
     def _stop_frame_walk(self):
+        self._fw_just_wrapped = False
         if self._fw_timer.isActive():
             self._fw_timer.stop()
             self._control_bar.reset_frame_walk()
@@ -356,6 +453,7 @@ class MainWindow(QMainWindow):
         if path:
             self._settings.set_last_directory(os.path.dirname(path))
             self._stop_frame_walk()
+            self._reset_markers()
             self.video_widget.open_file(path)
 
     # ------------------------------------------------------------------ #
@@ -392,6 +490,7 @@ class MainWindow(QMainWindow):
 
         self._settings.set_last_directory(os.path.dirname(path))
         self._stop_frame_walk()
+        self._reset_markers()
         self.video_widget.open_file(path, demuxer_format=demuxer_format)
         event.acceptProposedAction()
 

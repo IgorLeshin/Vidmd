@@ -297,6 +297,20 @@ class VideoWidget(QOpenGLWidget):
         except Exception:
             pass
 
+    def set_ab_loop(self, a_ms: int, b_ms: int):
+        try:
+            self._mpv.ab_loop_a = a_ms / 1000.0
+            self._mpv.ab_loop_b = b_ms / 1000.0
+        except Exception:
+            pass
+
+    def clear_ab_loop(self):
+        try:
+            self._mpv.ab_loop_a = 'no'
+            self._mpv.ab_loop_b = 'no'
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------ #
     # State queries (used by MainWindow / FrameSaver)
     # ------------------------------------------------------------------ #
