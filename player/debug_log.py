@@ -20,7 +20,9 @@ class _Logger:
         self.path = None
 
     def default_path(self) -> str:
-        return os.path.join(os.path.expanduser('~'), 'vidmd_debug.log')
+        # Place log next to main.py (parent of the player/ package directory)
+        _app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(_app_dir, 'vidmd_debug.log')
 
     def set_enabled(self, on: bool, path: str = None) -> str:
         """Enable/disable logging. Returns the active log path (or None)."""

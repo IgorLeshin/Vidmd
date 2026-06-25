@@ -4,7 +4,7 @@ from PyQt5.QtWidgets import (
     QApplication, QDialog, QFormLayout, QSpinBox,
     QDialogButtonBox, QComboBox, QListWidget,
     QHBoxLayout, QPushButton, QVBoxLayout, QWidget, QInputDialog,
-    QRadioButton, QDoubleSpinBox, QLabel,
+    QRadioButton, QDoubleSpinBox, QLabel, QLineEdit, QFileDialog,
 )
 
 from player.theme import THEMES, THEME_AUTO, apply as apply_theme
@@ -91,6 +91,12 @@ class AppSettings:
 
     def set_frame_intervals(self, intervals):
         self._s.setValue('frame_intervals', json.dumps(intervals))
+
+    def log_path(self) -> str:
+        return self._s.value('log_path', '', str)
+
+    def set_log_path(self, path: str):
+        self._s.setValue('log_path', path)
 
 
 class _IntervalDialog(QDialog):
@@ -256,11 +262,24 @@ class SettingsDialog(QDialog):
         fi_widget = QWidget()
         fi_widget.setLayout(fi_box)
 
+        # Log path
+        self._log_path_edit = QLineEdit()
+        self._log_path_edit.setPlaceholderText('(по умолчанию — рядом с main.py)')
+        self._log_path_edit.setText(settings.log_path())
+        browse_btn = QPushButton('Обзор…')
+        browse_btn.clicked.connect(self._browse_log_path)
+        log_row = QHBoxLayout()
+        log_row.addWidget(self._log_path_edit)
+        log_row.addWidget(browse_btn)
+        log_widget = QWidget()
+        log_widget.setLayout(log_row)
+
         layout = QFormLayout(self)
         layout.addRow('Шаг перемотки:', self._spin)
         layout.addRow('Тема:', self._theme_combo)
         layout.addRow('Скорости:', speed_widget)
         layout.addRow('Интервалы кадров:', fi_widget)
+        layout.addRow('Файл лога:', log_widget)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save_and_accept)
@@ -364,11 +383,20 @@ class SettingsDialog(QDialog):
     def _on_theme_preview(self):
         apply_theme(QApplication.instance(), self._theme_combo.currentData())
 
+    def _browse_log_path(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, 'Выбрать файл лога', self._log_path_edit.text() or '',
+            'Лог-файлы (*.log);;Все файлы (*)'
+        )
+        if path:
+            self._log_path_edit.setText(path)
+
     def _save_and_accept(self):
         self._settings.set_seek_step_ms(self._spin.value())
         self._settings.set_theme(self._theme_combo.currentData())
         self._settings.set_speeds(self._speeds)
         self._settings.set_frame_intervals(self._intervals)
+        self._settings.set_log_path(self._log_path_edit.text().strip())
         self.accept()
 
     def reject(self):

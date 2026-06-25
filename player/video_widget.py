@@ -69,6 +69,7 @@ class VideoWidget(QOpenGLWidget):
         # freezing when back-steps arrive faster than mpv can service them.
         self._step_in_flight: bool = False
         self._step_started: float = 0.0
+        self._step_cmd: str = ''  # last issued command, for watchdog reporting
 
         # Cached media info (filled by property observers)
         self._duration_ms: int = 0
@@ -101,6 +102,14 @@ class VideoWidget(QOpenGLWidget):
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(100)
         self._poll_timer.timeout.connect(self._poll_position)
+
+        # Watchdog: fires every 500 ms to log stuck frame-step even when user
+        # has stopped pressing buttons (the reactive watchdog in _frame_step
+        # only triggers on the *next* press, missing the frozen-state case).
+        self._step_stuck_timer = QTimer(self)
+        self._step_stuck_timer.setInterval(500)
+        self._step_stuck_timer.timeout.connect(self._check_step_stuck)
+        self._step_stuck_timer.start()
 
     # ------------------------------------------------------------------ #
     # mpv observers (run on mpv threads — emit only)
@@ -228,56 +237,80 @@ class VideoWidget(QOpenGLWidget):
     def prev_frame(self):
         self._frame_step('frame-back-step')
 
+    def _check_step_stuck(self):
+        """Qt-side watchdog: logs if a frame-step has been in flight > 500 ms
+        without completing, even when the user has stopped pressing buttons."""
+        if not self._step_in_flight:
+            return
+        elapsed = (time.monotonic() - self._step_started) * 1000.0
+        if elapsed > 500:
+            log('frame-step STUCK-WATCH: cmd=%s elapsed=%.0fms zoom=%.3f'
+                % (self._step_cmd, elapsed, self._zoom))
+
     def _frame_step(self, cmd: str):
         # frame-back-step in particular involves a backward seek + re-decode and
         # can take tens of ms; running it synchronously on the Qt thread (and
         # piling up under key auto-repeat) froze the UI. Issue it async and let
         # at most one step be outstanding.
+        log('frame-step called %s in_flight=%s zoom=%.3f pos=%dms'
+            % (cmd, self._step_in_flight, self._zoom, self.position_ms()))
+
         if self._step_in_flight:
             stuck = time.monotonic() - self._step_started
             if stuck < 2.0:
-                log('frame-step drop %s (in flight %.0fms)' % (cmd, stuck * 1000))
+                log('frame-step DROP %s (prev=%s in_flight %.0fms)'
+                    % (cmd, self._step_cmd, stuck * 1000))
                 return
             # Watchdog: a previous step never reported completion. Don't lock the
             # feature out forever — log it (this is the smoking gun if mpv wedges)
             # and allow a new step.
             log('frame-step WATCHDOG: %s never completed (%.0fms), forcing new'
-                % (cmd, stuck * 1000))
+                % (self._step_cmd, stuck * 1000))
         self._step_in_flight = True
         self._step_started = time.monotonic()
-        log('frame-step issue %s zoom=%.3f pos=%dms' % (cmd, self._zoom, self.position_ms()))
+        self._step_cmd = cmd
+        log('frame-step ISSUE %s zoom=%.3f pos=%dms' % (cmd, self._zoom, self.position_ms()))
         try:
             self._mpv.command_async(cmd, callback=self._on_step_done)
         except Exception as e:
             self._step_in_flight = False
-            log('frame-step error %s: %r' % (cmd, e))
+            log('frame-step EXCEPTION %s: %r' % (cmd, e))
 
     def _on_step_done(self, error, result):
         # Runs on mpv's event thread: only thread-safe work (logging + flag).
         elapsed = (time.monotonic() - self._step_started) * 1000.0
-        if error:
-            log('frame-step done ERROR after %.1fms: %r' % (elapsed, error))
-        else:
-            log('frame-step done %.1fms' % elapsed)
+        was_in_flight = self._step_in_flight
         self._step_in_flight = False
+        if not was_in_flight:
+            log('frame-step done UNEXPECTED (flag already clear) cmd=%s after %.1fms: error=%r'
+                % (self._step_cmd, elapsed, error))
+        elif error:
+            log('frame-step done ERROR cmd=%s after %.1fms: %r'
+                % (self._step_cmd, elapsed, error))
+        else:
+            log('frame-step done OK cmd=%s %.1fms zoom=%.3f'
+                % (self._step_cmd, elapsed, self._zoom))
 
     def seek_to_position(self, ms: int):
+        log('seek abs %dms' % ms)
         try:
-            self._mpv.command('seek', ms / 1000.0, 'absolute', 'exact')
-        except Exception:
-            pass
+            self._mpv.command_async('seek', ms / 1000.0, 'absolute', 'exact')
+        except Exception as e:
+            log('seek abs error: %r' % e)
 
     def seek_forward(self, ms: int):
+        log('seek fwd %dms' % ms)
         try:
-            self._mpv.command('seek', ms / 1000.0, 'relative', 'exact')
-        except Exception:
-            pass
+            self._mpv.command_async('seek', ms / 1000.0, 'relative', 'exact')
+        except Exception as e:
+            log('seek fwd error: %r' % e)
 
     def seek_backward(self, ms: int):
+        log('seek bwd %dms' % ms)
         try:
-            self._mpv.command('seek', -ms / 1000.0, 'relative', 'exact')
-        except Exception:
-            pass
+            self._mpv.command_async('seek', -ms / 1000.0, 'relative', 'exact')
+        except Exception as e:
+            log('seek bwd error: %r' % e)
 
     def set_volume(self, v: int):
         try:

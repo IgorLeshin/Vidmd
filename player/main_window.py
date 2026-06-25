@@ -319,7 +319,8 @@ class MainWindow(QMainWindow):
             self._apply_always_on_top(True)
 
     def _on_log_toggled(self, on: bool):
-        path = debug_log.logger.set_enabled(on)
+        custom = self._settings.log_path() or None
+        path = debug_log.logger.set_enabled(on, path=custom)
         if on and path:
             debug_log.log('logging enabled; file=%s' % self.video_widget.current_path)
             self._status_bar.showMessage('Logging to: %s' % path, 8000)

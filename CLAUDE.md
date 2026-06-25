@@ -34,9 +34,9 @@ Vidmd is a Windows desktop video player built with PyQt5 + libmpv.
 | `player/control_bar.py` | Transport buttons (Unicode symbols ⏮ ▶/⏸ ⏹ ⏭), progress bar, volume/mute controls, speed combo, a **frame walk** block (◀◀ / ▶▶ toggle buttons + interval combo), and a **loop/AB-marker** block (↺ loop toggle + **A** / **B** marker buttons). Emits pure signals; has no reference to the player. Play and pause are merged into a single `play_pause_clicked` signal; `set_playing_state(bool)` flips the button icon. Speed list is configurable via `initial_speeds` / `set_speeds()`. Frame interval list is configurable via `initial_frame_intervals` / `set_frame_intervals()`; `reset_frame_walk()` stops the walk visually without emitting signals. Loop/marker state is set via `set_loop_state(bool)`, `set_marker_a_state(bool)`, `set_marker_b_state(bool)`; marker positions on the progress bar are updated via `update_markers(a_ms, b_ms)`. |
 | `player/progress_bar.py` | `QSlider` subclass that distinguishes user-initiated seeks from programmatic position updates. Overrides `paintEvent` to draw A/B marker decorations: an amber strip between both markers when both are set, or a green tick (A) / red tick (B) when only one is set. `set_markers(a_ms, b_ms)` updates the decoration and triggers a repaint. |
 | `player/frame_saver.py` | Captures the current frame via mpv's `screenshot-to-file` command. Supports PNG, JPEG, and WebP. |
-| `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, theme, speed list, and frame interval list (all persisted as JSON). Also hosts `SettingsDialog` (speed editor + frame interval editor, both with add / edit / remove / reset to defaults) and `_IntervalDialog` (fps-or-ms input with live preview). |
+| `player/settings.py` | Thin wrapper around `QSettings` for volume, seek step, last directory, theme, speed list, frame interval list, and log path (all persisted as JSON). Also hosts `SettingsDialog` (speed editor + frame interval editor + log path picker, all with add / edit / remove / reset to defaults) and `_IntervalDialog` (fps-or-ms input with live preview). |
 | `player/theme.py` | Dark / light / auto theme. Reads the Windows registry to detect the system setting; applies the Fusion style with a custom dark palette or the stock Fusion palette for light mode. |
-| `player/debug_log.py` | Thread-safe on/off debug logger. Disabled by default; toggled from the Log button in the control bar. Appends to `~/vidmd_debug.log` with millisecond timestamps relative to the moment logging was turned on. |
+| `player/debug_log.py` | Thread-safe on/off debug logger. Disabled by default; toggled from the Log button in the control bar. Appends to `vidmd_debug.log` next to `main.py` by default (configurable via Settings → «Файл лога»), with millisecond timestamps relative to the moment logging was turned on. |
 
 ### Critical threading constraint
 
@@ -56,15 +56,20 @@ mpv property-observer callbacks fire on **mpv internal threads**, not the Qt mai
 
 ### Seek / frame navigation
 
-mpv handles all seek and frame-step operations natively:
+mpv handles all seek and frame-step operations natively, all via `command_async` so the Qt thread never blocks:
 
-- `seek_forward(ms)` / `seek_backward(ms)` → `mpv.command('seek', ±s, 'relative', 'exact')`
-- `seek_to_position(ms)` → `mpv.command('seek', s, 'absolute', 'exact')`
+- `seek_forward(ms)` / `seek_backward(ms)` → `mpv.command_async('seek', ±s, 'relative', 'exact')`
+- `seek_to_position(ms)` → `mpv.command_async('seek', s, 'absolute', 'exact')`
 - `next_frame()` / `prev_frame()` → `_frame_step('frame-step' / 'frame-back-step')`
 
 The complex coalescing queue and multi-stage `_goto_frame_paused` logic from the old VLC backend are gone — mpv's internal scheduler handles coalescing and backward seeks reliably.
 
-Frame stepping goes through `mpv.command_async` so the Qt thread never blocks inside libmpv (`frame-back-step` involves a backward seek + re-decode and can take tens of ms). At most one step is outstanding at a time, tracked by `_step_in_flight` / `_step_started`: further requests (key auto-repeat, fast clicking) are dropped until it completes, preventing the GUI from freezing when back-steps arrive faster than mpv can service them. The `_on_step_done` callback runs on mpv's event thread and only does thread-safe work (logging + clearing the flag). A 2-second watchdog forces a new step if a previous one never reported completion, so the feature can't lock out permanently.
+Frame stepping: at most one step is outstanding at a time, tracked by `_step_in_flight` / `_step_started` / `_step_cmd` (last issued command). Further requests are dropped until it completes. Two watchdogs guard against a step that never completes:
+
+- **2-second reactive watchdog** inside `_frame_step`: triggers only on the *next* button press; logs the wedged command and forces a new step.
+- **500 ms periodic watchdog** (`_step_stuck_timer`, a `QTimer` ticking every 500 ms): calls `_check_step_stuck()` to log a STUCK-WATCH message even when the user has stopped pressing buttons — catches the frozen-state case the reactive watchdog misses.
+
+`_on_step_done` runs on mpv's event thread and only does thread-safe work (logging + clearing the flag). All log messages use structured tags: `ISSUE`, `DROP`, `WATCHDOG`, `STUCK-WATCH`, `EXCEPTION`, `OK`, `UNEXPECTED`.
 
 ### Frame walk
 
@@ -122,4 +127,4 @@ Toggled by the 📌 button in the control bar. Implemented in `MainWindow._on_al
 
 ### Debug logging
 
-The **Log** button in the control bar calls `debug_log.logger.set_enabled(on)`. When enabled, seek/zoom operations are logged to `~/vidmd_debug.log` with millisecond timestamps. The log may be written from mpv callbacks (on internal threads), so `_Logger` uses a `threading.Lock`.
+The **Log** button in the control bar calls `debug_log.logger.set_enabled(on, path=custom)`, where `custom` comes from `AppSettings.log_path()`. The default log path is `vidmd_debug.log` next to `main.py` (not in the home directory). A custom path can be set in **Settings → Файл лога** via a text field with a «Обзор…» browse button. When enabled, seek, frame-step, and zoom operations are logged with millisecond timestamps. The log may be written from mpv callbacks (on internal threads), so `_Logger` uses a `threading.Lock`.
