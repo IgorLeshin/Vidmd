@@ -4,7 +4,9 @@ from PyQt5.QtGui import QPainter, QColor
 
 
 class ProgressBar(QSlider):
-    seeked = pyqtSignal(int)  # ms position when user clicks/drags
+    seeked = pyqtSignal(int)       # ms position when user clicks/drags
+    hovered_ms = pyqtSignal(int)   # ms position while hovering (no button held)
+    hover_left = pyqtSignal()      # mouse left the bar
 
     def __init__(self, parent=None):
         super().__init__(Qt.Horizontal, parent)
@@ -15,6 +17,7 @@ class ProgressBar(QSlider):
         self.setMaximum(0)
         self.setEnabled(False)
         self.setFixedHeight(20)
+        self.setMouseTracking(True)
 
     def _groove_geometry(self):
         """Return (left, width) of the slider groove in widget coordinates."""
@@ -86,8 +89,14 @@ class ProgressBar(QSlider):
             val = self._value_from_pos(event.x())
             self.setValue(val)
             self.seeked.emit(val)
+        elif not event.buttons() and self.maximum() > 0:
+            self.hovered_ms.emit(self._value_from_pos(event.x()))
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         self._user_seeking = False
         super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):
+        self.hover_left.emit()
+        super().leaveEvent(event)

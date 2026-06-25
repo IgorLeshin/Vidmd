@@ -98,6 +98,19 @@ class AppSettings:
     def set_log_path(self, path: str):
         self._s.setValue('log_path', path)
 
+    _THUMB_SIZES = [(160, 90), (240, 135), (320, 180)]
+    _THUMB_DEFAULT = (240, 135)
+
+    def thumbnail_size(self) -> tuple:
+        raw = self._s.value('thumbnail_size', '', str)
+        for w, h in self._THUMB_SIZES:
+            if raw == f'{w}x{h}':
+                return (w, h)
+        return self._THUMB_DEFAULT
+
+    def set_thumbnail_size(self, w: int, h: int):
+        self._s.setValue('thumbnail_size', f'{w}x{h}')
+
 
 class _IntervalDialog(QDialog):
     def __init__(self, ms: float = 500.0, parent=None):
@@ -262,6 +275,17 @@ class SettingsDialog(QDialog):
         fi_widget = QWidget()
         fi_widget.setLayout(fi_box)
 
+        # Thumbnail preview size
+        self._thumb_combo = QComboBox()
+        for w, h in AppSettings._THUMB_SIZES:
+            self._thumb_combo.addItem(f'{w}×{h}', (w, h))
+        cur_w, cur_h = settings.thumbnail_size()
+        idx = next(
+            (i for i, (w, h) in enumerate(AppSettings._THUMB_SIZES)
+             if w == cur_w and h == cur_h), 1
+        )
+        self._thumb_combo.setCurrentIndex(idx)
+
         # Log path
         self._log_path_edit = QLineEdit()
         self._log_path_edit.setPlaceholderText('(по умолчанию — рядом с main.py)')
@@ -277,6 +301,7 @@ class SettingsDialog(QDialog):
         layout = QFormLayout(self)
         layout.addRow('Шаг перемотки:', self._spin)
         layout.addRow('Тема:', self._theme_combo)
+        layout.addRow('Превью (размер):', self._thumb_combo)
         layout.addRow('Скорости:', speed_widget)
         layout.addRow('Интервалы кадров:', fi_widget)
         layout.addRow('Файл лога:', log_widget)
@@ -394,6 +419,8 @@ class SettingsDialog(QDialog):
     def _save_and_accept(self):
         self._settings.set_seek_step_ms(self._spin.value())
         self._settings.set_theme(self._theme_combo.currentData())
+        w, h = self._thumb_combo.currentData()
+        self._settings.set_thumbnail_size(w, h)
         self._settings.set_speeds(self._speeds)
         self._settings.set_frame_intervals(self._intervals)
         self._settings.set_log_path(self._log_path_edit.text().strip())

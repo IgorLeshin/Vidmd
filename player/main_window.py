@@ -1,8 +1,8 @@
 import ctypes
 import os
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QKeySequence
+from PyQt5.QtCore import Qt, QTimer, QThread, QPoint, pyqtSignal
+from PyQt5.QtGui import QKeySequence, QCursor, QImage
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog, QPushButton
@@ -13,6 +13,8 @@ from player.control_bar import ControlBar
 from player.frame_saver import FrameSaver
 from player.settings import AppSettings, SettingsDialog
 from player.theme import apply as apply_theme
+from player.thumbnail_worker import ThumbnailWorker
+from player.preview_popup import PreviewPopup
 from player import debug_log
 
 VIDEO_FILTER = (
@@ -54,6 +56,9 @@ def _probe_video_content(path: str) -> bool:
 
 
 class MainWindow(QMainWindow):
+    _thumb_notify = pyqtSignal(str, int, int)    # path, thumb_w, thumb_h → worker.set_file
+    _thumb_shutdown = pyqtSignal()               # → worker.shutdown
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle('Vidmd')
@@ -87,6 +92,15 @@ class MainWindow(QMainWindow):
 
         # Frame saver (captures via the mpv handle the widget owns)
         self._frame_saver = FrameSaver(self.video_widget, parent=self)
+
+        # Thumbnail preview worker (background thread, separate mpv instance)
+        self._thumb_thread = QThread(self)
+        self._thumb_worker = ThumbnailWorker()
+        self._thumb_worker.moveToThread(self._thumb_thread)
+        self._thumb_thread.started.connect(self._thumb_worker._init_timer)
+        self._thumb_popup = PreviewPopup()
+        self._thumb_hover_active = False
+        self._thumb_thread.start()
 
         # Status bar
         self._status_bar = QStatusBar()
@@ -209,6 +223,15 @@ class MainWindow(QMainWindow):
         self._save_btn.clicked.connect(lambda: self._frame_saver.save_frame(self))
         self._log_btn.clicked.connect(self._on_log_toggled)
         self._pin_btn.clicked.connect(self._on_always_on_top_toggled)
+
+        # Thumbnail preview
+        pb = self._control_bar._progress
+        pb.hovered_ms.connect(self._on_progress_hover)
+        pb.hovered_ms.connect(self._thumb_worker.request_thumbnail)
+        pb.hover_left.connect(self._on_hover_left)
+        self._thumb_worker.thumbnail_ready.connect(self._on_thumbnail_ready)
+        self._thumb_notify.connect(self._thumb_worker.set_file)
+        self._thumb_shutdown.connect(self._thumb_worker.shutdown)
 
         # Frame saver feedback
         self._frame_saver.save_complete.connect(
@@ -448,6 +471,31 @@ class MainWindow(QMainWindow):
             self.video_widget.play()
 
     # ------------------------------------------------------------------ #
+    # Thumbnail preview slots
+    # ------------------------------------------------------------------ #
+
+    def _notify_worker_file(self, path: str):
+        w, h = self._settings.thumbnail_size()
+        self._thumb_notify.emit(path, w, h)
+        self._thumb_popup.set_size(w, h)
+
+    def _on_progress_hover(self, _ms: int):
+        if self.video_widget.current_path:
+            self._thumb_hover_active = True
+
+    def _on_hover_left(self):
+        self._thumb_hover_active = False
+        self._thumb_popup.hide_popup()
+
+    def _on_thumbnail_ready(self, ms: int, image: QImage):
+        if not self._thumb_hover_active:
+            return
+        self._thumb_popup.update_thumbnail(image, ms)
+        pb = self._control_bar._progress
+        bar_top = pb.mapToGlobal(QPoint(0, 0)).y()
+        self._thumb_popup.show_at(QCursor.pos().x(), bar_top, self.frameGeometry())
+
+    # ------------------------------------------------------------------ #
     # File open
     # ------------------------------------------------------------------ #
 
@@ -461,6 +509,7 @@ class MainWindow(QMainWindow):
             self._stop_frame_walk()
             self._reset_markers()
             self.video_widget.open_file(path)
+            self._notify_worker_file(path)
 
     # ------------------------------------------------------------------ #
     # Drag & Drop
@@ -498,6 +547,7 @@ class MainWindow(QMainWindow):
         self._stop_frame_walk()
         self._reset_markers()
         self.video_widget.open_file(path, demuxer_format=demuxer_format)
+        self._notify_worker_file(path)
         event.acceptProposedAction()
 
     # ------------------------------------------------------------------ #
@@ -527,6 +577,14 @@ class MainWindow(QMainWindow):
         if dlg.exec_() == QDialog.Accepted:
             self._control_bar.set_speeds(self._settings.speeds())
             self._control_bar.set_frame_intervals(self._settings.frame_intervals())
+            if self.video_widget.current_path:
+                self._notify_worker_file(self.video_widget.current_path)
+
+    def closeEvent(self, event):
+        self._thumb_shutdown.emit()
+        self._thumb_thread.quit()
+        self._thumb_thread.wait(3000)
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ #
     # Status bar
