@@ -25,7 +25,6 @@ class ThumbnailWorker(QObject):
         """Create debounce QTimer on the worker thread (connected to QThread.started)."""
         self._debounce_timer = QTimer(self)
         self._debounce_timer.setSingleShot(True)
-        self._debounce_timer.setInterval(80)
         self._debounce_timer.timeout.connect(self._process_pending)
 
     @pyqtSlot(str, int, int)
@@ -44,7 +43,8 @@ class ThumbnailWorker(QObject):
         if self._mpv is None or self._debounce_timer is None:
             return
         self._pending_ms = ms
-        self._debounce_timer.start()
+        # Fire immediately when idle; collect rapid movements into 30 ms window when busy
+        self._debounce_timer.start(0 if not self._busy else 30)
 
     @pyqtSlot()
     def shutdown(self):
@@ -93,7 +93,7 @@ class ThumbnailWorker(QObject):
         self._busy = True
         try:
             self._seek_done.clear()
-            self._mpv.command('seek', ms / 1000.0, 'absolute', 'exact')
+            self._mpv.command('seek', ms / 1000.0, 'absolute', 'keyframes')
             if self._seek_done.wait(timeout=2.0):
                 res = self._mpv.command('screenshot-raw', 'video')
                 if isinstance(res, dict) and 'data' in res:
@@ -105,7 +105,7 @@ class ThumbnailWorker(QObject):
         finally:
             self._busy = False
             if self._pending_ms is not None and self._debounce_timer:
-                self._debounce_timer.start()
+                self._debounce_timer.start(30)
 
     def _build_qimage(self, res: dict):
         try:
