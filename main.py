@@ -13,7 +13,13 @@ if sys.platform == 'win32':
 
     # Ensure libmpv-2.dll is findable on Python 3.8+ (os.add_dll_directory).
     # It ships in the project's lib/ folder; fall back to a system mpv install.
-    _lib_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+    # sys.frozen is set by PyInstaller; sys._MEIPASS is the _internal/ folder
+    # where binaries are extracted (PyInstaller 6+), not the .exe directory.
+    if getattr(sys, 'frozen', False):
+        _base_dir = sys._MEIPASS
+    else:
+        _base_dir = os.path.dirname(os.path.abspath(__file__))
+    _lib_dir = os.path.join(_base_dir, 'lib')
     for _d in (_lib_dir, r'C:\Program Files\mpv'):
         if os.path.isdir(_d):
             os.add_dll_directory(_d)

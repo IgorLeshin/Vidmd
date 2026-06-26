@@ -20,6 +20,10 @@ A lightweight Windows desktop video player built with **PyQt5** and **libmpv**.
 - **Debug log** — toggleable structured log with millisecond timestamps
 - **i18n** — UI available in English, Russian, and Ukrainian
 
+## Download
+
+Grab the latest pre-built zip from [Releases](https://github.com/igorleshin/vidmd/releases), unzip, run `vidmd.exe`. No Python or pip required.
+
 ## Requirements
 
 - Windows 10/11
@@ -43,6 +47,16 @@ python main.py
 # or
 run.bat
 ```
+
+## Building a standalone distribution
+
+Requires `lib\libmpv-2.dll` to be present (see Requirements above).
+
+```bat
+build.bat
+```
+
+Output: `dist\vidmd\` — zip this folder and attach to a GitHub Release.
 
 ## Keyboard shortcuts
 

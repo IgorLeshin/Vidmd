@@ -14,6 +14,24 @@ Requires Python 3.8+ and `libmpv-2.dll` in the project's `lib/` folder (or `C:\P
 Download a libmpv dev build from https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
 and extract `libmpv-2.dll` into `lib/`.
 
+## Building a standalone distribution
+
+```
+build.bat
+# or
+pyinstaller vidmd.spec --noconfirm
+```
+
+Output: `dist\vidmd\` — a self-contained folder with `vidmd.exe` and `_internal\`.
+Zip and publish `dist\vidmd\` as a GitHub Release asset; no Python or pip required for end users.
+
+`vidmd.spec` bundles `lib\libmpv-2.dll` into `_internal\lib\` and adds
+`player.locales.*` as hidden imports (they are loaded dynamically via `importlib`).
+
+`main.py` detects the PyInstaller frozen environment via `sys.frozen` and uses
+`sys._MEIPASS` (the `_internal\` folder) as the base directory for the DLL search,
+instead of `os.path.dirname(__file__)` which would resolve incorrectly in that context.
+
 ## Installing dependencies
 
 ```
