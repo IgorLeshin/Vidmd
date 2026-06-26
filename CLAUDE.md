@@ -97,9 +97,11 @@ The **A** and **B** buttons (`[` / `]`) set or clear the respective marker at th
 
 `VideoWidget` stores `_zoom` (linear, 1.0–8.0), `_pan_x`, `_pan_y` (fractions of window size, matching mpv's units). `_apply_view()` converts `_zoom` to `video-zoom = log2(_zoom)` and sets `video-pan-x` / `video-pan-y` directly on the mpv instance. `_clamp_pan()` limits pan so the picture can't be dragged fully off-screen. `Ctrl+0` resets zoom. Drag-to-pan is active when `_zoom > 1.0`.
 
-### Media info (video size, FPS, duration)
+### Media info (video size, FPS, duration, position, play state)
 
-mpv property observers (`dwidth`, `dheight`, `container-fps`, `duration`) fire on mpv threads and update `_video_w`, `_video_h`, `_fps`, `_duration_ms` directly. No polling or retry loops needed. `MainWindow` reads these via `VideoWidget.video_size()`, `VideoWidget.fps()`, `VideoWidget.duration_ms()`.
+mpv property observers (`dwidth`, `dheight`, `container-fps`, `duration`, `time-pos`, `pause`, `idle-active`) fire on mpv threads and update cached fields (`_video_w`, `_video_h`, `_fps`, `_duration_ms`, `_position_ms`, `_paused`, `_idle`) directly. No polling or retry loops needed. `MainWindow` reads these via `VideoWidget.video_size()`, `VideoWidget.fps()`, `VideoWidget.duration_ms()`, `VideoWidget.position_ms()`, `VideoWidget.is_playing()`.
+
+**Critical:** `position_ms()` and `is_playing()` must NEVER call `mpv_get_property` (i.e. read `self._mpv.time_pos`, `self._mpv.pause`, `self._mpv.idle_active`) from the Qt main thread. During an expensive `frame-back-step` (backward seek + re-decode, especially under zoom/hwdec), mpv core blocks waiting for `paintGL` on the Qt thread; if the Qt thread simultaneously blocks in `mpv_get_property`, neither side can proceed — the whole UI deadlocks. The `time-pos`, `pause`, and `idle-active` observers were added specifically to cache these values and eliminate all blocking reads from the hot path.
 
 ### Keyboard shortcuts
 

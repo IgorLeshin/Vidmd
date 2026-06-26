@@ -71,11 +71,23 @@ class VideoWidget(QOpenGLWidget):
         self._step_started: float = 0.0
         self._step_cmd: str = ''  # last issued command, for watchdog reporting
 
-        # Cached media info (filled by property observers)
+        # Cached media info (filled by property observers). These are written
+        # from mpv's internal threads and read from the Qt thread — plain int/
+        # bool/float assignments are atomic under the GIL, so no lock needed.
+        # Crucially, caching `time-pos`, `pause`, and `idle-active` here means
+        # the Qt thread NEVER issues a blocking mpv get_property in the hot path
+        # (position polling, frame-step logging, play/pause checks). A blocking
+        # get on the Qt thread can deadlock against the render path: during an
+        # expensive backward frame-step (seek + re-decode under zoom/hwdec) mpv
+        # core waits for paintGL to consume the frame, while the Qt thread waits
+        # inside get_property — neither can proceed and the whole UI freezes.
         self._duration_ms: int = 0
         self._video_w: int = 0
         self._video_h: int = 0
         self._fps: float = 0.0
+        self._position_ms: int = 0
+        self._paused: bool = True
+        self._idle: bool = True
 
         self._bridge = _MpvBridge(self)
 
@@ -122,6 +134,7 @@ class VideoWidget(QOpenGLWidget):
         def _on_pause(_name, value):
             if value is None:
                 return
+            self._paused = bool(value)
             if value:
                 self._bridge.paused.emit()
             else:
@@ -134,8 +147,16 @@ class VideoWidget(QOpenGLWidget):
 
         @m.property_observer('idle-active')
         def _on_idle(_name, value):
+            self._idle = bool(value)
             if value:
                 self._bridge.stopped.emit()
+
+        @m.property_observer('time-pos')
+        def _on_time_pos(_name, value):
+            # Fires on an mpv thread whenever playback position changes (incl.
+            # after each frame-step while paused). Cache it so the Qt thread can
+            # read the position without a blocking get_property — see __init__.
+            self._position_ms = int(value * 1000) if value is not None else 0
 
         @m.property_observer('duration')
         def _on_duration(_name, value):
@@ -194,6 +215,7 @@ class VideoWidget(QOpenGLWidget):
         self._video_h = 0
         self._fps = 0.0
         self._duration_ms = 0
+        self._position_ms = 0
         log('open_file(%s) demuxer=%s' % (path, demuxer_format))
         self._apply_view()
         try:
@@ -350,20 +372,17 @@ class VideoWidget(QOpenGLWidget):
     # ------------------------------------------------------------------ #
 
     def is_playing(self) -> bool:
-        try:
-            return not bool(self._mpv.pause) and not bool(self._mpv.idle_active)
-        except Exception:
-            return False
+        # Read cached observer state — no blocking mpv get_property on the Qt
+        # thread (see __init__ for the deadlock this avoids).
+        return not self._paused and not self._idle
 
     def duration_ms(self) -> int:
         return self._duration_ms
 
     def position_ms(self) -> int:
-        try:
-            t = self._mpv.time_pos
-            return int(t * 1000) if t is not None else 0
-        except Exception:
-            return 0
+        # Cached by the time-pos observer; never a blocking mpv read on the Qt
+        # thread (see __init__ for the deadlock this avoids).
+        return self._position_ms
 
     def video_size(self):
         return self._video_w, self._video_h
