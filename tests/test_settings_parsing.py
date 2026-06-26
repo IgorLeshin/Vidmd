@@ -1,0 +1,105 @@
+import pytest
+from unittest.mock import patch, MagicMock
+
+from player.settings import (
+    AppSettings,
+    _speed_label,
+    _DEFAULT_SPEEDS,
+    DEFAULT_FRAME_INTERVALS,
+)
+
+
+@pytest.fixture
+def mock_qs():
+    """Patch QSettings so AppSettings never touches the Windows registry."""
+    with patch('player.settings.QSettings') as MockQS:
+        instance = MagicMock()
+        MockQS.return_value = instance
+        yield instance
+
+
+# ---------------------------------------------------------------------------
+# _speed_label
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('val, label', [
+    (1.0,  '1x'),
+    (0.25, '0.25x'),
+    (1.5,  '1.5x'),
+    (2.0,  '2x'),
+])
+def test_speed_label(val, label):
+    assert _speed_label(val) == label
+
+
+# ---------------------------------------------------------------------------
+# AppSettings.speeds()
+# ---------------------------------------------------------------------------
+
+def test_speeds_valid_json(mock_qs):
+    mock_qs.value.return_value = '[["0.5x", 0.5], ["1x", 1.0]]'
+    s = AppSettings()
+    assert s.speeds() == [('0.5x', 0.5), ('1x', 1.0)]
+
+
+def test_speeds_none_returns_defaults(mock_qs):
+    mock_qs.value.return_value = None
+    s = AppSettings()
+    assert s.speeds() == list(_DEFAULT_SPEEDS)
+
+
+def test_speeds_invalid_json_returns_defaults(mock_qs):
+    mock_qs.value.return_value = 'not valid json{'
+    s = AppSettings()
+    assert s.speeds() == list(_DEFAULT_SPEEDS)
+
+
+def test_speeds_non_list_json_returns_defaults(mock_qs):
+    # JSON string → iterating gives chars → float() fails → fallback
+    mock_qs.value.return_value = '"just a string"'
+    s = AppSettings()
+    assert s.speeds() == list(_DEFAULT_SPEEDS)
+
+
+# ---------------------------------------------------------------------------
+# AppSettings.frame_intervals()
+# ---------------------------------------------------------------------------
+
+def test_frame_intervals_valid_json(mock_qs):
+    mock_qs.value.return_value = '[["2 fps", 500.0], ["10 fps", 100.0]]'
+    s = AppSettings()
+    assert s.frame_intervals() == [('2 fps', 500.0), ('10 fps', 100.0)]
+
+
+def test_frame_intervals_none_returns_defaults(mock_qs):
+    mock_qs.value.return_value = None
+    s = AppSettings()
+    assert s.frame_intervals() == list(DEFAULT_FRAME_INTERVALS)
+
+
+def test_frame_intervals_invalid_json_returns_defaults(mock_qs):
+    mock_qs.value.return_value = ']]broken[['
+    s = AppSettings()
+    assert s.frame_intervals() == list(DEFAULT_FRAME_INTERVALS)
+
+
+# ---------------------------------------------------------------------------
+# AppSettings.thumbnail_size()
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('raw, expected', [
+    ('160x90',  (160, 90)),
+    ('240x135', (240, 135)),
+    ('320x180', (320, 180)),
+])
+def test_thumbnail_size_valid(mock_qs, raw, expected):
+    mock_qs.value.return_value = raw
+    s = AppSettings()
+    assert s.thumbnail_size() == expected
+
+
+@pytest.mark.parametrize('raw', ['', '999x999', 'bad', '0x0'])
+def test_thumbnail_size_invalid_returns_default(mock_qs, raw):
+    mock_qs.value.return_value = raw
+    s = AppSettings()
+    assert s.thumbnail_size() == (240, 135)

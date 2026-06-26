@@ -20,6 +20,25 @@ and extract `libmpv-2.dll` into `lib/`.
 pip install -r requirements.txt
 ```
 
+## Running tests
+
+```
+pip install -r requirements-test.txt
+pytest tests/ -v
+# with coverage:
+pytest tests/ --cov=player --cov-report=term-missing
+```
+
+Tests cover only pure logic — no Qt/mpv instance required. All 47 tests complete in under a second.
+
+| File | What it tests |
+|---|---|
+| `tests/test_fmt_ms.py` | `_fmt_ms()` time formatting including the no-leading-zero hour branch |
+| `tests/test_i18n.py` | Translation lookup, key fallback, all three locales, unknown language handling |
+| `tests/test_debug_log.py` | `_Logger` state machine: enable/disable, log format, bad path, re-enable |
+| `tests/test_theme_resolve.py` | `resolve()` for explicit and auto themes; registry not called for explicit values |
+| `tests/test_settings_parsing.py` | JSON parsing for speeds/intervals/thumbnail size with valid, null, and malformed inputs |
+
 ## Architecture
 
 Vidmd is a Windows desktop video player built with PyQt5 + libmpv.
