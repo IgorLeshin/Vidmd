@@ -1,0 +1,114 @@
+STRINGS: dict = {
+    # main_window — menus
+    '&File':                         '&Файл',
+    '&Open...':                      '&Открыть...',
+    'E&xit':                         'В&ыход',
+    '&View':                         '&Вид',
+    '&Full Screen':                  'На весь &экран',
+    '&Settings...':                  '&Настройки...',
+    '&Help':                         '&Справка',
+    '&About Vidmd...':               '&О программе Vidmd...',
+
+    # main_window — corner buttons / tooltips
+    'Frame':                         'Кадр',
+    'Save current frame (Ctrl+S)':   'Сохранить текущий кадр (Ctrl+S)',
+    'Enable debug log':              'Включить debug-лог',
+    'Always on top':                 'Поверх всех окон',
+
+    # main_window — status bar
+    'No file loaded':                'Файл не загружен',
+    'Playback error':                'Ошибка воспроизведения',
+    'Logging stopped':               'Лог остановлен',
+
+    # main_window — dynamic status (format strings)
+    'Saved: {}':                     'Сохранено: {}',
+    'Error: {}':                     'Ошибка: {}',
+    'Logging to: {}':                'Лог: {}',
+    'File not recognized as video: {}': 'Файл не распознан как видео: {}',
+
+    # main_window — file dialog
+    'Open Video File':               'Открыть видеофайл',
+    'Video Files':                   'Видеофайлы',
+    'All Files':                     'Все файлы',
+
+    # control_bar — labels
+    'Frame:':                        'Кадр:',
+    'Vol:':                          'Гром:',
+    'Speed:':                        'Скор.',
+
+    # control_bar — tooltips
+    'Previous frame (,)':            'Предыдущий кадр (,)',
+    'Play / Pause (Space)':          'Воспроизведение / Пауза (Пробел)',
+    'Stop':                          'Стоп',
+    'Next frame (.)':                'Следующий кадр (.)',
+    'Seek backward (←)':             'Перемотка назад (←)',
+    'Seek forward (→)':              'Перемотка вперёд (→)',
+    'Loop playback':                 'Зациклить воспроизведение',
+    'Set/clear marker A  ( [ )':     'Установить/сбросить метку A  ( [ )',
+    'Set/clear marker B  ( ] )':     'Установить/сбросить метку B  ( ] )',
+    'Auto-walk backward':            'Автоход назад по кадрам',
+    'Auto-walk forward':             'Автоход вперёд по кадрам',
+    'Mute':                          'Выкл. звук',
+    'Unmute':                        'Вкл. звук',
+
+    # theme labels
+    'Auto (system)':                 'Авто (как в системе)',
+    'Dark':                          'Тёмная',
+    'Light':                         'Светлая',
+
+    # frame_saver
+    'Save Frame':                    'Сохранить кадр',
+    'PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;WebP Image (*.webp)':
+        'PNG-изображение (*.png);;JPEG-изображение (*.jpg *.jpeg);;WebP-изображение (*.webp)',
+    'Screenshot was not written':    'Кадр не был записан',
+
+    # settings — dialog / tab titles
+    'Settings':                      'Настройки',
+    'Playback':                      'Воспроизведение',
+    'Interface':                     'Интерфейс',
+    'Advanced':                      'Дополнительно',
+
+    # settings — labels
+    'Seek step:':                    'Шаг перемотки:',
+    'Speeds:':                       'Скорости:',
+    'Frame intervals:':              'Интервалы кадров:',
+    'Language:':                     'Язык:',
+    '(restart required)':            '(требуется перезапуск)',
+    'Theme:':                        'Тема:',
+    'Thumbnail preview:':            'Превью (размер):',
+    'Log file:':                     'Файл лога:',
+
+    # settings — buttons
+    'Add':                           'Добавить',
+    'Edit':                          'Изменить',
+    'Delete':                        'Удалить',
+    'Reset to defaults':             'По умолчанию',
+    'Browse…':                  'Обзор…',
+
+    # settings — speed dialogs
+    'Add speed':                     'Добавить скорость',
+    'Speed value (e.g. 0.25, 1.5, 3.0):': 'Значение скорости (например 0.25, 1.5, 3.0):',
+    'Edit speed':                    'Изменить скорость',
+    'New speed value:':              'Новое значение скорости:',
+
+    # settings — interval dialog
+    'Frame interval':                'Интервал кадров',
+    'Unit:':                         'Единица:',
+    'Value:':                        'Значение:',
+    '→ interval:':              '→ интервал:',
+    'ms between frames':             'ms между кадрами',
+
+    # settings — log file dialog
+    'Select log file':               'Выбрать файл лога',
+    'Log files (*.log);;All files (*)': 'Лог-файлы (*.log);;Все файлы (*)',
+    '(default: next to main.py)':    '(по умолчанию — рядом с main.py)',
+
+    # about dialog
+    'About Vidmd':                   'О программе Vidmd',
+    'A lightweight video player for Windows.': 'Лёгкий видеоплеер для Windows.',
+    'License:':                      'Лицензия:',
+    'Copyright':                     'Copyright',
+    'GitHub:':                       'GitHub:',
+    'Built with:':                   'Создан с помощью:',
+    'Close':                         'Закрыть',
+}

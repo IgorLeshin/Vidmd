@@ -1,10 +1,12 @@
 from PyQt5.QtCore import pyqtSignal, Qt
 from PyQt5.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout,
-    QPushButton, QLabel, QSlider, QComboBox, QSizePolicy
+    QPushButton, QLabel, QSlider, QComboBox, QSizePolicy,
+    QApplication, QStyle,
 )
 
 from player.progress_bar import ProgressBar
+from player.i18n import tr
 
 
 def _fmt_ms(ms: int) -> str:
@@ -19,6 +21,8 @@ def _fmt_ms(ms: int) -> str:
 class ControlBar(QWidget):
     play_pause_clicked = pyqtSignal()
     stop_clicked = pyqtSignal()
+    seek_backward_clicked = pyqtSignal()
+    seek_forward_clicked = pyqtSignal()
     prev_frame_clicked = pyqtSignal()
     next_frame_clicked = pyqtSignal()
     seeked = pyqtSignal(int)       # ms
@@ -64,42 +68,33 @@ class ControlBar(QWidget):
             b.setFixedWidth(width)
             return b
 
-        self._btn_prev_frame = _tbtn('⏮', 'Предыдущий кадр (,)', 36)
-        self._btn_prev_frame.clicked.connect(self.prev_frame_clicked)
+        # Block 1: seek + transport + loop
+        self._btn_seek_bwd = _tbtn('⏪', tr('Seek backward (←)'), 36)
+        self._btn_seek_bwd.clicked.connect(self.seek_backward_clicked)
 
-        self._btn_play_pause = _tbtn('▶', 'Воспроизведение / Пауза (Пробел)', 44)
+        self._btn_play_pause = _tbtn('▶', tr('Play / Pause (Space)'), 44)
         self._btn_play_pause.clicked.connect(self.play_pause_clicked)
 
-        self._btn_stop = _tbtn('⏹', 'Стоп', 36)
+        self._btn_stop = _tbtn('⏹', tr('Stop'), 36)
         self._btn_stop.clicked.connect(self.stop_clicked)
 
-        self._btn_next_frame = _tbtn('⏭', 'Следующий кадр (.)', 36)
-        self._btn_next_frame.clicked.connect(self.next_frame_clicked)
+        self._btn_seek_fwd = _tbtn('⏩', tr('Seek forward (→)'), 36)
+        self._btn_seek_fwd.clicked.connect(self.seek_forward_clicked)
 
-        # Loop + AB markers block
         self._btn_loop = QPushButton('↺')
-        self._btn_loop.setToolTip('Зациклить воспроизведение')
+        self._btn_loop.setToolTip(tr('Loop playback'))
         self._btn_loop.setFixedWidth(32)
         self._btn_loop.setCheckable(True)
         self._btn_loop.clicked.connect(lambda checked: self.loop_toggled.emit(checked))
 
-        self._btn_marker_a = QPushButton('A')
-        self._btn_marker_a.setToolTip('Установить/сбросить метку A  ( [ )')
-        self._btn_marker_a.setFixedWidth(28)
-        self._btn_marker_a.setCheckable(True)
-        self._btn_marker_a.clicked.connect(self.marker_a_clicked)
+        # Block 2: frame navigation
+        fw_label = QLabel(tr('Frame:'))
 
-        self._btn_marker_b = QPushButton('B')
-        self._btn_marker_b.setToolTip('Установить/сбросить метку B  ( ] )')
-        self._btn_marker_b.setFixedWidth(28)
-        self._btn_marker_b.setCheckable(True)
-        self._btn_marker_b.clicked.connect(self.marker_b_clicked)
-
-        # Frame walk block
-        fw_label = QLabel('Frame:')
+        self._btn_prev_frame = _tbtn('⏮', tr('Previous frame (,)'), 30)
+        self._btn_prev_frame.clicked.connect(self.prev_frame_clicked)
 
         self._btn_fw_bwd = QPushButton('◀◀')
-        self._btn_fw_bwd.setToolTip('Автоход назад по кадрам')
+        self._btn_fw_bwd.setToolTip(tr('Auto-walk backward'))
         self._btn_fw_bwd.setFixedWidth(36)
         self._btn_fw_bwd.setCheckable(True)
 
@@ -109,49 +104,71 @@ class ControlBar(QWidget):
         self._populate_fw_combo()
 
         self._btn_fw_fwd = QPushButton('▶▶')
-        self._btn_fw_fwd.setToolTip('Автоход вперёд по кадрам')
+        self._btn_fw_fwd.setToolTip(tr('Auto-walk forward'))
         self._btn_fw_fwd.setFixedWidth(36)
         self._btn_fw_fwd.setCheckable(True)
 
-        # Connect after both buttons are created so mutual exclusion works
+        self._btn_next_frame = _tbtn('⏭', tr('Next frame (.)'), 30)
+        self._btn_next_frame.clicked.connect(self.next_frame_clicked)
+
+        # Connect after both auto-walk buttons are created so mutual exclusion works
         self._btn_fw_bwd.clicked.connect(self._on_fw_bwd_clicked)
         self._btn_fw_fwd.clicked.connect(self._on_fw_fwd_clicked)
+
+        # Block 3: AB markers
+        self._btn_marker_a = QPushButton('A')
+        self._btn_marker_a.setToolTip(tr('Set/clear marker A  ( [ )'))
+        self._btn_marker_a.setFixedWidth(28)
+        self._btn_marker_a.setCheckable(True)
+        self._btn_marker_a.clicked.connect(self.marker_a_clicked)
+
+        self._btn_marker_b = QPushButton('B')
+        self._btn_marker_b.setToolTip(tr('Set/clear marker B  ( ] )'))
+        self._btn_marker_b.setFixedWidth(28)
+        self._btn_marker_b.setCheckable(True)
+        self._btn_marker_b.clicked.connect(self.marker_b_clicked)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        vol_label = QLabel('Vol:')
+        vol_label = QLabel(tr('Vol:'))
         self._vol_slider = QSlider(Qt.Horizontal)
         self._vol_slider.setRange(0, 100)
         self._vol_slider.setValue(initial_volume)
         self._vol_slider.setFixedWidth(80)
         self._vol_slider.valueChanged.connect(self._on_volume_changed)
 
-        self._btn_mute = QPushButton('Mute')
-        self._btn_mute.setFixedWidth(50)
+        self._btn_mute = QPushButton()
+        self._btn_mute.setFixedWidth(32)
         self._btn_mute.setCheckable(True)
         self._btn_mute.clicked.connect(self._on_mute_clicked)
+        self._update_mute_icon(False)
 
-        speed_label = QLabel('Speed:')
+        speed_label = QLabel(tr('Speed:'))
         self._speed_combo = QComboBox()
         self._speed_combo.setFixedWidth(68)
         self._speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         self._populate_speed_combo(keep_speed=1.0)
 
-        row2.addWidget(self._btn_prev_frame)
+        # Block 1
+        row2.addWidget(self._btn_seek_bwd)
         row2.addWidget(self._btn_play_pause)
         row2.addWidget(self._btn_stop)
-        row2.addWidget(self._btn_next_frame)
+        row2.addWidget(self._btn_seek_fwd)
         row2.addSpacing(8)
         row2.addWidget(self._btn_loop)
-        row2.addSpacing(4)
-        row2.addWidget(self._btn_marker_a)
-        row2.addWidget(self._btn_marker_b)
         row2.addSpacing(12)
+        # Block 2
         row2.addWidget(fw_label)
+        row2.addWidget(self._btn_prev_frame)
         row2.addWidget(self._btn_fw_bwd)
         row2.addWidget(self._fw_combo)
         row2.addWidget(self._btn_fw_fwd)
+        row2.addWidget(self._btn_next_frame)
+        row2.addSpacing(12)
+        # Block 3
+        row2.addWidget(self._btn_marker_a)
+        row2.addWidget(self._btn_marker_b)
         row2.addWidget(spacer)
         row2.addWidget(vol_label)
         row2.addWidget(self._vol_slider)
@@ -292,8 +309,13 @@ class ControlBar(QWidget):
 
     def _on_mute_clicked(self, checked: bool):
         self._muted = checked
-        self._btn_mute.setText('Unmute' if checked else 'Mute')
+        self._update_mute_icon(checked)
         self.mute_toggled.emit()
+
+    def _update_mute_icon(self, muted: bool):
+        sp = QStyle.SP_MediaVolumeMuted if muted else QStyle.SP_MediaVolume
+        self._btn_mute.setIcon(QApplication.style().standardIcon(sp))
+        self._btn_mute.setToolTip(tr('Unmute') if muted else tr('Mute'))
 
     def _on_speed_changed(self, idx: int):
         if 0 <= idx < len(self._speeds):

@@ -5,7 +5,7 @@ from PyQt5.QtCore import Qt, QTimer, QThread, QPoint, pyqtSignal
 from PyQt5.QtGui import QKeySequence, QCursor, QImage
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog, QPushButton
+    QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog, QPushButton, QStyle,
 )
 
 from player.video_widget import VideoWidget
@@ -15,12 +15,16 @@ from player.settings import AppSettings, SettingsDialog
 from player.theme import apply as apply_theme
 from player.thumbnail_worker import ThumbnailWorker
 from player.preview_popup import PreviewPopup
+from player.about_dialog import AboutDialog
+from player.i18n import tr
 from player import debug_log
 
-VIDEO_FILTER = (
-    'Video Files (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
-    '*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg);;All Files (*)'
-)
+
+def _video_filter() -> str:
+    return (
+        f'{tr("Video Files")} (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
+        f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg);;{tr("All Files")} (*)'
+    )
 
 _KNOWN_VIDEO_EXTS = frozenset({
     '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm',
@@ -105,7 +109,7 @@ class MainWindow(QMainWindow):
         # Status bar
         self._status_bar = QStatusBar()
         self.setStatusBar(self._status_bar)
-        self._filename_label = QLabel('No file loaded')
+        self._filename_label = QLabel(tr('No file loaded'))
         self._resolution_label = QLabel('')
         self._fps_label = QLabel('')
         self._status_bar.addWidget(self._filename_label, 1)
@@ -137,26 +141,31 @@ class MainWindow(QMainWindow):
     def _build_menus(self):
         mb = self.menuBar()
 
-        file_menu = mb.addMenu('&File')
-        open_act = QAction('&Open...', self)
+        file_menu = mb.addMenu(tr('&File'))
+        open_act = QAction(tr('&Open...'), self)
         open_act.setShortcut('Ctrl+O')
         open_act.triggered.connect(self.open_file_dialog)
         file_menu.addAction(open_act)
         file_menu.addSeparator()
-        exit_act = QAction('E&xit', self)
+        exit_act = QAction(tr('E&xit'), self)
         exit_act.setShortcut('Alt+F4')
         exit_act.triggered.connect(self.close)
         file_menu.addAction(exit_act)
 
-        view_menu = mb.addMenu('&View')
-        fs_act = QAction('&Full Screen', self)
+        view_menu = mb.addMenu(tr('&View'))
+        fs_act = QAction(tr('&Full Screen'), self)
         fs_act.setShortcut('F11')
         fs_act.triggered.connect(self.toggle_fullscreen)
         view_menu.addAction(fs_act)
         view_menu.addSeparator()
-        settings_act = QAction('&Settings...', self)
+        settings_act = QAction(tr('&Settings...'), self)
         settings_act.triggered.connect(self._open_settings)
         view_menu.addAction(settings_act)
+
+        help_menu = mb.addMenu(tr('&Help'))
+        about_act = QAction(tr('&About Vidmd...'), self)
+        about_act.triggered.connect(self._open_about)
+        help_menu.addAction(about_act)
 
         # Corner widget: Save Frame, Log, Always-on-top
         corner = QWidget()
@@ -164,17 +173,18 @@ class MainWindow(QMainWindow):
         corner_layout.setContentsMargins(0, 1, 4, 1)
         corner_layout.setSpacing(2)
 
-        self._save_btn = QPushButton('Кадр')
-        self._save_btn.setToolTip('Сохранить текущий кадр (Ctrl+S)')
+        self._save_btn = QPushButton(tr('Frame'))
+        self._save_btn.setToolTip(tr('Save current frame (Ctrl+S)'))
         self._save_btn.setFixedWidth(52)
 
-        self._log_btn = QPushButton('Log')
-        self._log_btn.setToolTip('Включить debug-лог')
-        self._log_btn.setFixedWidth(38)
+        self._log_btn = QPushButton()
+        self._log_btn.setToolTip(tr('Enable debug log'))
+        self._log_btn.setFixedWidth(32)
         self._log_btn.setCheckable(True)
+        self._log_btn.setIcon(QApplication.style().standardIcon(QStyle.SP_FileDialogDetailedView))
 
         self._pin_btn = QPushButton('📌')
-        self._pin_btn.setToolTip('Поверх всех окон')
+        self._pin_btn.setToolTip(tr('Always on top'))
         self._pin_btn.setFixedWidth(30)
         self._pin_btn.setCheckable(True)
         self._pin_btn.setChecked(self._settings.always_on_top())
@@ -205,6 +215,10 @@ class MainWindow(QMainWindow):
         # ControlBar → player
         cb.play_pause_clicked.connect(self._toggle_play_pause)
         cb.stop_clicked.connect(self._on_stop_requested)
+        cb.seek_backward_clicked.connect(
+            lambda: vw.seek_backward(self._settings.seek_step_ms()))
+        cb.seek_forward_clicked.connect(
+            lambda: vw.seek_forward(self._settings.seek_step_ms()))
         cb.prev_frame_clicked.connect(vw.prev_frame)
         cb.next_frame_clicked.connect(vw.next_frame)
         cb.seeked.connect(vw.seek_to_position)
@@ -236,9 +250,9 @@ class MainWindow(QMainWindow):
         # Frame saver feedback
         self._frame_saver.save_complete.connect(
             lambda p: self._status_bar.showMessage(
-                f'Saved: {os.path.basename(p)}', 4000))
+                tr('Saved: {}').format(os.path.basename(p)), 4000))
         self._frame_saver.save_failed.connect(
-            lambda msg: self._status_bar.showMessage(f'Error: {msg}', 5000))
+            lambda msg: self._status_bar.showMessage(tr('Error: {}').format(msg), 5000))
 
     # ------------------------------------------------------------------ #
     # Keyboard shortcuts (QShortcut — work even when video surface is focused)
@@ -308,7 +322,7 @@ class MainWindow(QMainWindow):
         if not self.video_widget.current_path:
             self._reset_markers()
             self._control_bar.reset()
-            self._filename_label.setText('No file loaded')
+            self._filename_label.setText(tr('No file loaded'))
             self._resolution_label.setText('')
             self._fps_label.setText('')
 
@@ -318,7 +332,7 @@ class MainWindow(QMainWindow):
         self.video_widget.stop()
 
     def _on_error(self):
-        self._status_bar.showMessage('Playback error', 5000)
+        self._status_bar.showMessage(tr('Playback error'), 5000)
 
     def _on_position_updated(self, ms: int):
         duration = self.video_widget.duration_ms()
@@ -350,9 +364,9 @@ class MainWindow(QMainWindow):
         path = debug_log.logger.set_enabled(on, path=custom)
         if on and path:
             debug_log.log('logging enabled; file=%s' % self.video_widget.current_path)
-            self._status_bar.showMessage('Logging to: %s' % path, 8000)
+            self._status_bar.showMessage(tr('Logging to: {}').format(path), 8000)
         else:
-            self._status_bar.showMessage('Logging stopped', 4000)
+            self._status_bar.showMessage(tr('Logging stopped'), 4000)
 
     def _on_user_seek(self, _ms: int):
         self._stop_frame_walk()
@@ -502,7 +516,7 @@ class MainWindow(QMainWindow):
     def open_file_dialog(self):
         start_dir = self._settings.last_directory()
         path, _ = QFileDialog.getOpenFileName(
-            self, 'Open Video File', start_dir, VIDEO_FILTER
+            self, tr('Open Video File'), start_dir, _video_filter()
         )
         if path:
             self._settings.set_last_directory(os.path.dirname(path))
@@ -539,7 +553,7 @@ class MainWindow(QMainWindow):
                 demuxer_format = 'mp4'  # treat as MP4 per requirement
             else:
                 self._status_bar.showMessage(
-                    f'Файл не распознан как видео: {os.path.basename(path)}', 4000)
+                    tr('File not recognized as video: {}').format(os.path.basename(path)), 4000)
                 event.ignore()
                 return
 
@@ -579,6 +593,9 @@ class MainWindow(QMainWindow):
             self._control_bar.set_frame_intervals(self._settings.frame_intervals())
             if self.video_widget.current_path:
                 self._notify_worker_file(self.video_widget.current_path)
+
+    def _open_about(self):
+        AboutDialog(self).exec_()
 
     def closeEvent(self, event):
         self._thumb_shutdown.emit()

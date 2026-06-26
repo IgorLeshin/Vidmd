@@ -5,9 +5,11 @@ from PyQt5.QtWidgets import (
     QDialogButtonBox, QComboBox, QListWidget,
     QHBoxLayout, QPushButton, QVBoxLayout, QWidget, QInputDialog,
     QRadioButton, QDoubleSpinBox, QLabel, QLineEdit, QFileDialog,
+    QTabWidget, QSizePolicy,
 )
 
-from player.theme import THEMES, THEME_AUTO, apply as apply_theme
+from player.theme import THEME_AUTO, apply as apply_theme
+from player.i18n import tr, available_languages
 
 _DEFAULT_SPEEDS = [
     ('0.25x', 0.25),
@@ -66,6 +68,12 @@ class AppSettings:
     def set_always_on_top(self, v: bool):
         self._s.setValue('always_on_top', v)
 
+    def language(self) -> str:
+        return self._s.value('language', 'en', str)
+
+    def set_language(self, code: str):
+        self._s.setValue('language', code)
+
     def speeds(self):
         raw = self._s.value('speeds', None, str)
         if raw:
@@ -115,7 +123,7 @@ class AppSettings:
 class _IntervalDialog(QDialog):
     def __init__(self, ms: float = 500.0, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('Интервал кадров')
+        self.setWindowTitle(tr('Frame interval'))
 
         self._rb_fps = QRadioButton('fps')
         self._rb_ms  = QRadioButton('ms')
@@ -123,7 +131,6 @@ class _IntervalDialog(QDialog):
         self._spin.setDecimals(1)
         self._preview_label = QLabel()
 
-        # Determine initial mode: use fps if the value is a "round" fps number
         fps_candidate = round(1000.0 / ms, 1) if ms > 0 else 2.0
         use_fps = (ms >= 50 and abs(fps_candidate - round(fps_candidate)) < 0.05)
 
@@ -150,9 +157,9 @@ class _IntervalDialog(QDialog):
         mode_row.addStretch()
 
         form = QFormLayout()
-        form.addRow('Единица:', mode_widget)
-        form.addRow('Значение:', self._spin)
-        form.addRow('→ интервал:', self._preview_label)
+        form.addRow(tr('Unit:'), mode_widget)
+        form.addRow(tr('Value:'), self._spin)
+        form.addRow(tr('→ interval:'), self._preview_label)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -184,10 +191,9 @@ class _IntervalDialog(QDialog):
         if self._rb_fps.isChecked():
             fps = self._spin.value()
             ms = 1000.0 / fps if fps > 0 else 0.0
-            self._preview_label.setText(f'{ms:.0f} ms между кадрами')
         else:
             ms = self._spin.value()
-            self._preview_label.setText(f'{ms:.0f} ms между кадрами')
+        self._preview_label.setText(f'{ms:.0f} {tr("ms between frames")}')
 
     def result_interval(self) -> tuple:
         if self._rb_fps.isChecked():
@@ -200,118 +206,176 @@ class _IntervalDialog(QDialog):
         return label, ms
 
 
+def _make_list_buttons() -> tuple:
+    """Return (add, edit, remove, reset) QPushButton tuple."""
+    return (
+        QPushButton(tr('Add')),
+        QPushButton(tr('Edit')),
+        QPushButton(tr('Delete')),
+        QPushButton(tr('Reset to defaults')),
+    )
+
+
 class SettingsDialog(QDialog):
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('Настройки')
+        self.setWindowTitle(tr('Settings'))
         self._settings = settings
         self._original_theme = settings.theme()
         self._speeds = list(settings.speeds())
         self._intervals = list(settings.frame_intervals())
 
-        self._spin = QSpinBox()
-        self._spin.setRange(100, 60000)
-        self._spin.setSingleStep(500)
-        self._spin.setSuffix(' ms')
-        self._spin.setValue(settings.seek_step_ms())
+        self._build_ui()
+        self.setMinimumWidth(420)
 
-        self._theme_combo = QComboBox()
-        for key, label in THEMES:
-            self._theme_combo.addItem(label, key)
-        current = settings.theme()
-        idx = next((i for i, (k, _) in enumerate(THEMES) if k == current), 0)
-        self._theme_combo.setCurrentIndex(idx)
-        self._theme_combo.currentIndexChanged.connect(self._on_theme_preview)
+    # ------------------------------------------------------------------ #
+    # UI construction
+    # ------------------------------------------------------------------ #
 
-        # Speed list
-        self._speed_list = QListWidget()
-        self._speed_list.setFixedHeight(130)
-        self._speed_list.itemDoubleClicked.connect(self._edit_speed)
-        self._refresh_speed_list()
+    def _build_ui(self):
+        tabs = QTabWidget()
 
-        btn_add = QPushButton('Добавить')
-        btn_edit = QPushButton('Изменить')
-        btn_remove = QPushButton('Удалить')
-        btn_reset = QPushButton('По умолчанию')
-        btn_add.clicked.connect(self._add_speed)
-        btn_edit.clicked.connect(self._edit_speed)
-        btn_remove.clicked.connect(self._remove_speed)
-        btn_reset.clicked.connect(self._reset_speeds)
-
-        speed_btns = QHBoxLayout()
-        for b in (btn_add, btn_edit, btn_remove, btn_reset):
-            speed_btns.addWidget(b)
-
-        speed_box = QVBoxLayout()
-        speed_box.setSpacing(4)
-        speed_box.addWidget(self._speed_list)
-        speed_box.addLayout(speed_btns)
-        speed_widget = QWidget()
-        speed_widget.setLayout(speed_box)
-
-        # Frame interval list
-        self._fi_list = QListWidget()
-        self._fi_list.setFixedHeight(130)
-        self._fi_list.itemDoubleClicked.connect(self._edit_interval)
-        self._refresh_fi_list()
-
-        fi_add = QPushButton('Добавить')
-        fi_edit = QPushButton('Изменить')
-        fi_remove = QPushButton('Удалить')
-        fi_reset = QPushButton('По умолчанию')
-        fi_add.clicked.connect(self._add_interval)
-        fi_edit.clicked.connect(self._edit_interval)
-        fi_remove.clicked.connect(self._remove_interval)
-        fi_reset.clicked.connect(self._reset_intervals)
-
-        fi_btns = QHBoxLayout()
-        for b in (fi_add, fi_edit, fi_remove, fi_reset):
-            fi_btns.addWidget(b)
-
-        fi_box = QVBoxLayout()
-        fi_box.setSpacing(4)
-        fi_box.addWidget(self._fi_list)
-        fi_box.addLayout(fi_btns)
-        fi_widget = QWidget()
-        fi_widget.setLayout(fi_box)
-
-        # Thumbnail preview size
-        self._thumb_combo = QComboBox()
-        for w, h in AppSettings._THUMB_SIZES:
-            self._thumb_combo.addItem(f'{w}×{h}', (w, h))
-        cur_w, cur_h = settings.thumbnail_size()
-        idx = next(
-            (i for i, (w, h) in enumerate(AppSettings._THUMB_SIZES)
-             if w == cur_w and h == cur_h), 1
-        )
-        self._thumb_combo.setCurrentIndex(idx)
-
-        # Log path
-        self._log_path_edit = QLineEdit()
-        self._log_path_edit.setPlaceholderText('(по умолчанию — рядом с main.py)')
-        self._log_path_edit.setText(settings.log_path())
-        browse_btn = QPushButton('Обзор…')
-        browse_btn.clicked.connect(self._browse_log_path)
-        log_row = QHBoxLayout()
-        log_row.addWidget(self._log_path_edit)
-        log_row.addWidget(browse_btn)
-        log_widget = QWidget()
-        log_widget.setLayout(log_row)
-
-        layout = QFormLayout(self)
-        layout.addRow('Шаг перемотки:', self._spin)
-        layout.addRow('Тема:', self._theme_combo)
-        layout.addRow('Превью (размер):', self._thumb_combo)
-        layout.addRow('Скорости:', speed_widget)
-        layout.addRow('Интервалы кадров:', fi_widget)
-        layout.addRow('Файл лога:', log_widget)
+        tabs.addTab(self._build_playback_tab(), tr('Playback'))
+        tabs.addTab(self._build_interface_tab(), tr('Interface'))
+        tabs.addTab(self._build_advanced_tab(), tr('Advanced'))
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save_and_accept)
         buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
 
-        self.setMinimumWidth(380)
+        root = QVBoxLayout(self)
+        root.addWidget(tabs)
+        root.addWidget(buttons)
+
+    def _build_playback_tab(self) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+
+        self._spin = QSpinBox()
+        self._spin.setRange(100, 60000)
+        self._spin.setSingleStep(500)
+        self._spin.setSuffix(' ms')
+        self._spin.setValue(self._settings.seek_step_ms())
+        form.addRow(tr('Seek step:'), self._spin)
+
+        # Speed list
+        self._speed_list = QListWidget()
+        self._speed_list.setMinimumHeight(80)
+        self._speed_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._speed_list.itemDoubleClicked.connect(self._edit_speed)
+        self._refresh_speed_list()
+
+        btn_add_s, btn_edit_s, btn_rem_s, btn_rst_s = _make_list_buttons()
+        btn_add_s.clicked.connect(self._add_speed)
+        btn_edit_s.clicked.connect(self._edit_speed)
+        btn_rem_s.clicked.connect(self._remove_speed)
+        btn_rst_s.clicked.connect(self._reset_speeds)
+
+        speed_btns = QHBoxLayout()
+        for b in (btn_add_s, btn_edit_s, btn_rem_s, btn_rst_s):
+            speed_btns.addWidget(b)
+        speed_box = QVBoxLayout()
+        speed_box.setSpacing(4)
+        speed_box.setContentsMargins(0, 0, 0, 0)
+        speed_box.addWidget(self._speed_list)
+        speed_box.addLayout(speed_btns)
+        speed_widget = QWidget()
+        speed_widget.setLayout(speed_box)
+        speed_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        form.addRow(tr('Speeds:'), speed_widget)
+
+        # Frame interval list
+        self._fi_list = QListWidget()
+        self._fi_list.setMinimumHeight(80)
+        self._fi_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._fi_list.itemDoubleClicked.connect(self._edit_interval)
+        self._refresh_fi_list()
+
+        btn_add_f, btn_edit_f, btn_rem_f, btn_rst_f = _make_list_buttons()
+        btn_add_f.clicked.connect(self._add_interval)
+        btn_edit_f.clicked.connect(self._edit_interval)
+        btn_rem_f.clicked.connect(self._remove_interval)
+        btn_rst_f.clicked.connect(self._reset_intervals)
+
+        fi_btns = QHBoxLayout()
+        for b in (btn_add_f, btn_edit_f, btn_rem_f, btn_rst_f):
+            fi_btns.addWidget(b)
+        fi_box = QVBoxLayout()
+        fi_box.setSpacing(4)
+        fi_box.setContentsMargins(0, 0, 0, 0)
+        fi_box.addWidget(self._fi_list)
+        fi_box.addLayout(fi_btns)
+        fi_widget = QWidget()
+        fi_widget.setLayout(fi_box)
+        fi_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        form.addRow(tr('Frame intervals:'), fi_widget)
+
+        return page
+
+    def _build_interface_tab(self) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+
+        # Language
+        self._lang_combo = QComboBox()
+        current_lang = self._settings.language()
+        sel_idx = 0
+        for i, (code, name) in enumerate(available_languages()):
+            self._lang_combo.addItem(name, code)
+            if code == current_lang:
+                sel_idx = i
+        self._lang_combo.setCurrentIndex(sel_idx)
+
+        form.addRow(tr('Language:'), self._lang_combo)
+        lang_note = QLabel(tr('(restart required)'))
+        lang_note.setStyleSheet('color: gray; font-size: 10px;')
+        form.addRow('', lang_note)
+
+        # Theme
+        from player.theme import get_themes
+        self._theme_combo = QComboBox()
+        current_theme = self._settings.theme()
+        themes = get_themes()
+        sel_theme = 0
+        for i, (key, label) in enumerate(themes):
+            self._theme_combo.addItem(label, key)
+            if key == current_theme:
+                sel_theme = i
+        self._theme_combo.setCurrentIndex(sel_theme)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_preview)
+        form.addRow(tr('Theme:'), self._theme_combo)
+
+        # Thumbnail preview size
+        self._thumb_combo = QComboBox()
+        cur_w, cur_h = self._settings.thumbnail_size()
+        sel_thumb = 1
+        for i, (w, h) in enumerate(AppSettings._THUMB_SIZES):
+            self._thumb_combo.addItem(f'{w}×{h}', (w, h))
+            if w == cur_w and h == cur_h:
+                sel_thumb = i
+        self._thumb_combo.setCurrentIndex(sel_thumb)
+        form.addRow(tr('Thumbnail preview:'), self._thumb_combo)
+
+        return page
+
+    def _build_advanced_tab(self) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+
+        self._log_path_edit = QLineEdit()
+        self._log_path_edit.setPlaceholderText(tr('(default: next to main.py)'))
+        self._log_path_edit.setText(self._settings.log_path())
+        browse_btn = QPushButton(tr('Browse…'))
+        browse_btn.clicked.connect(self._browse_log_path)
+        log_row = QHBoxLayout()
+        log_row.setContentsMargins(0, 0, 0, 0)
+        log_row.addWidget(self._log_path_edit)
+        log_row.addWidget(browse_btn)
+        log_widget = QWidget()
+        log_widget.setLayout(log_row)
+        form.addRow(tr('Log file:'), log_widget)
+
+        return page
 
     # ------------------------------------------------------------------ #
     # Speed list
@@ -320,14 +384,14 @@ class SettingsDialog(QDialog):
     def _refresh_speed_list(self):
         row = self._speed_list.currentRow()
         self._speed_list.clear()
-        for label, val in self._speeds:
-            self._speed_list.addItem(f'{label}')
+        for label, _val in self._speeds:
+            self._speed_list.addItem(label)
         if 0 <= row < self._speed_list.count():
             self._speed_list.setCurrentRow(row)
 
     def _add_speed(self):
         val, ok = QInputDialog.getDouble(
-            self, 'Добавить скорость', 'Значение скорости (например 0.25, 1.5, 3.0):',
+            self, tr('Add speed'), tr('Speed value (e.g. 0.25, 1.5, 3.0):'),
             1.0, 0.01, 10.0, 2
         )
         if ok:
@@ -341,7 +405,7 @@ class SettingsDialog(QDialog):
             return
         current_val = self._speeds[idx][1]
         val, ok = QInputDialog.getDouble(
-            self, 'Изменить скорость', 'Новое значение скорости:',
+            self, tr('Edit speed'), tr('New speed value:'),
             current_val, 0.01, 10.0, 2
         )
         if ok:
@@ -410,8 +474,8 @@ class SettingsDialog(QDialog):
 
     def _browse_log_path(self):
         path, _ = QFileDialog.getSaveFileName(
-            self, 'Выбрать файл лога', self._log_path_edit.text() or '',
-            'Лог-файлы (*.log);;Все файлы (*)'
+            self, tr('Select log file'), self._log_path_edit.text() or '',
+            tr('Log files (*.log);;All files (*)')
         )
         if path:
             self._log_path_edit.setText(path)
@@ -424,6 +488,7 @@ class SettingsDialog(QDialog):
         self._settings.set_speeds(self._speeds)
         self._settings.set_frame_intervals(self._intervals)
         self._settings.set_log_path(self._log_path_edit.text().strip())
+        self._settings.set_language(self._lang_combo.currentData())
         self.accept()
 
     def reject(self):
