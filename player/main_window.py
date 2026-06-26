@@ -152,15 +152,10 @@ class MainWindow(QMainWindow):
         exit_act.triggered.connect(self.close)
         file_menu.addAction(exit_act)
 
-        view_menu = mb.addMenu(tr('&View'))
-        fs_act = QAction(tr('&Full Screen'), self)
-        fs_act.setShortcut('F11')
-        fs_act.triggered.connect(self.toggle_fullscreen)
-        view_menu.addAction(fs_act)
-        view_menu.addSeparator()
+        tools_menu = mb.addMenu(tr('&Tools'))
         settings_act = QAction(tr('&Settings...'), self)
         settings_act.triggered.connect(self._open_settings)
-        view_menu.addAction(settings_act)
+        tools_menu.addAction(settings_act)
 
         help_menu = mb.addMenu(tr('&Help'))
         about_act = QAction(tr('&About Vidmd...'), self)
@@ -183,6 +178,11 @@ class MainWindow(QMainWindow):
         self._log_btn.setCheckable(True)
         self._log_btn.setIcon(QApplication.style().standardIcon(QStyle.SP_FileDialogDetailedView))
 
+        self._fs_btn = QPushButton('⛶')
+        self._fs_btn.setToolTip(tr('Full Screen (F11)'))
+        self._fs_btn.setFixedWidth(28)
+        self._fs_btn.clicked.connect(self.toggle_fullscreen)
+
         self._pin_btn = QPushButton('📌')
         self._pin_btn.setToolTip(tr('Always on top'))
         self._pin_btn.setFixedWidth(30)
@@ -191,6 +191,8 @@ class MainWindow(QMainWindow):
 
         corner_layout.addWidget(self._save_btn)
         corner_layout.addWidget(self._log_btn)
+        corner_layout.addSpacing(8)
+        corner_layout.addWidget(self._fs_btn)
         corner_layout.addWidget(self._pin_btn)
         mb.setCornerWidget(corner, Qt.TopRightCorner)
 
