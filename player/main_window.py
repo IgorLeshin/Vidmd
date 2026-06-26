@@ -292,18 +292,18 @@ class MainWindow(QMainWindow):
     def _on_end_reached(self):
         """Video reached end of file."""
         if self._loop_on:
-            # AB loop (обе метки): mpv обрабатывает нативно, EOF сюда не должен дойти.
+            # AB loop (both markers set): mpv handles it natively; EOF should never reach here.
             if self._marker_a_ms is not None and self._marker_b_ms is not None:
                 return
             # Frame walk manages its own loop boundaries; don't call play() under it.
             if self._fw_timer.isActive():
                 return
-            # Простой loop: перематываем вручную в начало (или к метке A)
+            # Simple loop: seek manually to the start (or marker A if set).
             in_pt = self._marker_a_ms if self._marker_a_ms is not None else 0
             self.video_widget.seek_to_position(in_pt)
             self.video_widget.play()
             return
-        # Loop выключен — стандартное поведение
+        # Loop off — default behaviour.
         self.video_widget.stop_polling()
         self._control_bar.set_playing_state(False)
         self._stop_frame_walk()

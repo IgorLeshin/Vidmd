@@ -4,6 +4,7 @@ from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QFileDialog
 
 from player.debug_log import log
+from player.i18n import tr
 
 
 class FrameSaver(QObject):
@@ -21,9 +22,9 @@ class FrameSaver(QObject):
 
         path, _ = QFileDialog.getSaveFileName(
             parent_widget,
-            'Save Frame',
+            tr('Save Frame'),
             '',
-            'PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;WebP Image (*.webp)'
+            tr('PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;WebP Image (*.webp)')
         )
         if not path:
             return
@@ -40,4 +41,4 @@ class FrameSaver(QObject):
         if os.path.exists(path):
             self.save_complete.emit(path)
         else:
-            self.save_failed.emit('Screenshot was not written')
+            self.save_failed.emit(tr('Screenshot was not written'))

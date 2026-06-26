@@ -25,13 +25,19 @@ from PyQt5.QtCore import Qt
 QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
 QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
+from player.version import APP_NAME, __version__
+from player.settings import AppSettings
+from player import i18n
 from player.main_window import MainWindow
 
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName('Vidmd')
-    app.setOrganizationName('Vidmd')
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(__version__)
+    app.setOrganizationName(APP_NAME)
+
+    i18n.set_language(AppSettings().language())
 
     window = MainWindow()
     window.show()

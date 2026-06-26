@@ -8,11 +8,15 @@ THEME_AUTO = 'auto'
 THEME_DARK = 'dark'
 THEME_LIGHT = 'light'
 
-THEMES = [
-    (THEME_AUTO, 'Авто (как в системе)'),
-    (THEME_DARK, 'Тёмная'),
-    (THEME_LIGHT, 'Светлая'),
-]
+
+def get_themes() -> list:
+    """Return [(code, label), ...] with translated labels. Called at dialog build time."""
+    from player.i18n import tr
+    return [
+        (THEME_AUTO, tr('Auto (system)')),
+        (THEME_DARK,  tr('Dark')),
+        (THEME_LIGHT, tr('Light')),
+    ]
 
 
 def _is_windows_dark_mode() -> bool:
