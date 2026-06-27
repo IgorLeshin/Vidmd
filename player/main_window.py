@@ -486,6 +486,32 @@ class MainWindow(QMainWindow):
             self._stop_frame_walk()
             self.video_widget.play()
 
+    # Physical scan codes (Windows set-1) for keys whose CHARACTER depends on the
+    # keyboard layout. Frame stepping and markers are bound to the physical key
+    # so they work regardless of layout: on a Cyrillic (ЙЦУКЕН) layout , . [ ]
+    # emit б ю х ъ, which a character-based QShortcut(',') never matches — that
+    # was the bug where frame stepping / markers silently stopped working after a
+    # layout switch. The QShortcuts in _bind_shortcuts still handle these on a
+    # Latin layout, where they consume the event before keyPressEvent fires (so
+    # there is no double trigger).
+    _SCAN_PREV_FRAME = 0x33   # , <   (б Б on ЙЦУКЕН)
+    _SCAN_NEXT_FRAME = 0x34   # . >   (ю Ю)
+    _SCAN_MARKER_A = 0x1A     # [ {   (х Х)
+    _SCAN_MARKER_B = 0x1B     # ] }   (ъ)
+
+    def keyPressEvent(self, event):
+        sc = event.nativeScanCode()
+        if sc == self._SCAN_PREV_FRAME:
+            self.video_widget.prev_frame()
+        elif sc == self._SCAN_NEXT_FRAME:
+            self.video_widget.next_frame()
+        elif sc == self._SCAN_MARKER_A:
+            self._on_marker_a_clicked()
+        elif sc == self._SCAN_MARKER_B:
+            self._on_marker_b_clicked()
+        else:
+            super().keyPressEvent(event)
+
     # ------------------------------------------------------------------ #
     # Thumbnail preview slots
     # ------------------------------------------------------------------ #

@@ -162,7 +162,7 @@ mpv property observers (`dwidth`, `dheight`, `container-fps`, `duration`, `time-
 
 ### Keyboard shortcuts
 
-Bound in `MainWindow._bind_shortcuts()` via `QShortcut` so they work even when the video surface is focused.
+Most shortcuts are bound via `QShortcut` in `MainWindow._bind_shortcuts()`. Frame stepping (`,`/`.`) and markers (`[`/`]`) are **also** handled in `MainWindow.keyPressEvent` using `nativeScanCode()` (Windows Set-1 hardware scan codes), so they work regardless of the active keyboard layout. On a Cyrillic ЙЦУКЕН layout those physical keys produce `б`/`ю`/`х`/`ъ`, which a character-based `QShortcut` never matches — the `QShortcut` handles Latin layout; `keyPressEvent` handles everything else. No double-trigger: on Latin layout `QShortcut` consumes the event before `keyPressEvent` fires.
 
 | Key | Action |
 |---|---|

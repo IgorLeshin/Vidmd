@@ -74,6 +74,8 @@ Output: `dist\vidmd\` — zip this folder and attach to a GitHub Release.
 | `[` | Set / clear marker A |
 | `]` | Set / clear marker B |
 
+Frame stepping (`,`/`.`) and markers (`[`/`]`) work on any keyboard layout — including Cyrillic ЙЦУКЕН — because they are bound to the physical key position, not the character.
+
 ## Built with
 
 - [Python 3](https://python.org)
