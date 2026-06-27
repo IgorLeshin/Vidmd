@@ -25,6 +25,26 @@ pyinstaller vidmd.spec --noconfirm
 Output: `dist\vidmd\` — a self-contained folder with `vidmd.exe` and `_internal\`.
 Zip and publish `dist\vidmd\` as a GitHub Release asset; no Python or pip required for end users.
 
+## Releasing a new version
+
+1. Bump `__version__` in `player/version.py` (e.g. `'0.2.0'`)
+2. Commit and push
+3. Run `release.bat`
+
+`release.bat` reads the version from `player/version.py`, creates a git tag `v{version}`, and pushes it to origin.
+GitHub Actions then builds the EXE, patches the build number into the version, and publishes a GitHub Release with a zip asset automatically.
+
+## CI/CD (GitHub Actions)
+
+Two workflows in `.github/workflows/`:
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `test.yml` | Every push / PR | Runs `pytest tests/ -v` on `windows-latest` |
+| `build.yml` | Push to `main` or tag `v*.*.*` | Downloads `libmpv-2.dll` from the `libmpv-bundled` release, builds with PyInstaller, patches `__version__` with the run number, uploads artifact; creates a GitHub Release on tag push |
+
+`libmpv-2.dll` is stored as an asset in the `libmpv-bundled` release on this repository (not committed to git). To update it, delete and recreate that release with a new DLL.
+
 `vidmd.spec` bundles `lib\libmpv-2.dll` into `_internal\lib\` and adds
 `player.locales.*` as hidden imports (they are loaded dynamically via `importlib`).
 
