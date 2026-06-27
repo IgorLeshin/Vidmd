@@ -93,7 +93,8 @@ class VideoWidget(QOpenGLWidget):
 
         self._mpv = mpv.MPV(
             vo='libmpv',
-            hwdec='auto-safe',
+            hwdec='no',
+            gpu_dumb_mode='yes',
             keep_open='yes',          # pause at EOF instead of unloading
             idle='yes',               # stay alive with no file loaded
             osc=False,
