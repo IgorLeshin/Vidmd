@@ -106,6 +106,34 @@ class AppSettings:
     def set_log_path(self, path: str):
         self._s.setValue('log_path', path)
 
+    # ---- Playlist dock (window chrome only — never the queue contents) ---- #
+
+    def window_geometry(self):
+        """Opaque QByteArray from QWidget.saveGeometry(), or None if unset."""
+        return self._s.value('window_geometry', None)
+
+    def set_window_geometry(self, geometry):
+        self._s.setValue('window_geometry', geometry)
+
+    def window_state(self):
+        """Opaque QByteArray from QMainWindow.saveState(), or None if unset."""
+        return self._s.value('window_state', None)
+
+    def set_window_state(self, state):
+        self._s.setValue('window_state', state)
+
+    def playlist_repeat(self) -> int:
+        return self._s.value('playlist_repeat', 0, int)
+
+    def set_playlist_repeat(self, mode: int):
+        self._s.setValue('playlist_repeat', int(mode))
+
+    def playlist_shuffle(self) -> bool:
+        return self._s.value('playlist_shuffle', False, bool)
+
+    def set_playlist_shuffle(self, on: bool):
+        self._s.setValue('playlist_shuffle', bool(on))
+
     _THUMB_SIZES = [(160, 90), (240, 135), (320, 180)]
     _THUMB_DEFAULT = (240, 135)
 

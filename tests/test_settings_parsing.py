@@ -103,3 +103,42 @@ def test_thumbnail_size_invalid_returns_default(mock_qs, raw):
     mock_qs.value.return_value = raw
     s = AppSettings()
     assert s.thumbnail_size() == (240, 135)
+
+
+# ---------------------------------------------------------------------------
+# AppSettings — playlist dock chrome (repeat / shuffle / window_state)
+# ---------------------------------------------------------------------------
+
+def test_playlist_repeat_default_and_roundtrip(mock_qs):
+    mock_qs.value.return_value = 0
+    s = AppSettings()
+    assert s.playlist_repeat() == 0
+    s.set_playlist_repeat(2)
+    mock_qs.setValue.assert_called_with('playlist_repeat', 2)
+
+
+def test_playlist_shuffle_roundtrip(mock_qs):
+    mock_qs.value.return_value = True
+    s = AppSettings()
+    assert s.playlist_shuffle() is True
+    s.set_playlist_shuffle(False)
+    mock_qs.setValue.assert_called_with('playlist_shuffle', False)
+
+
+def test_window_state_returns_none_when_unset(mock_qs):
+    mock_qs.value.return_value = None
+    assert AppSettings().window_state() is None
+
+
+def test_window_state_passes_value_through(mock_qs):
+    sentinel = b'\x01\x02opaque'
+    mock_qs.value.return_value = sentinel
+    assert AppSettings().window_state() == sentinel
+
+
+def test_window_geometry_roundtrip(mock_qs):
+    mock_qs.value.return_value = None
+    assert AppSettings().window_geometry() is None
+    geo = b'\x99geometry-blob'
+    AppSettings().set_window_geometry(geo)
+    mock_qs.setValue.assert_called_with('window_geometry', geo)

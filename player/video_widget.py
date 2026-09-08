@@ -50,7 +50,11 @@ class VideoWidget(QOpenGLWidget):
         super().__init__(parent)
 
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setMinimumSize(320, 240)
+        # Keep this small: QMainWindow treats the central widget's minimum size
+        # as a hard floor when positioning the playlist-dock separator. A large
+        # value starves the separator of travel (it can appear "stuck" until the
+        # whole window is enlarged).
+        self.setMinimumSize(160, 90)
 
         self.current_path: str = ''
 

@@ -17,6 +17,8 @@ from player.thumbnail_worker import ThumbnailWorker
 from player.preview_popup import PreviewPopup
 from player.about_dialog import AboutDialog
 from player.i18n import tr
+from player.media_scan import KNOWN_VIDEO_EXTS, probe_video_content
+from player.playlist_controller import PlaylistController
 from player import debug_log
 
 
@@ -25,38 +27,6 @@ def _video_filter() -> str:
         f'{tr("Video Files")} (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
         f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg);;{tr("All Files")} (*)'
     )
-
-_KNOWN_VIDEO_EXTS = frozenset({
-    '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm',
-    '.ts', '.m2ts', '.m4v', '.3gp', '.ogv', '.mpg', '.mpeg',
-    '.m2v', '.mts', '.vob', '.rm', '.rmvb', '.divx', '.xvid',
-})
-
-
-def _probe_video_content(path: str) -> bool:
-    import mimetypes
-    mime, _ = mimetypes.guess_type(path)
-    if mime and mime.startswith('video/'):
-        return True
-    try:
-        with open(path, 'rb') as f:
-            h = f.read(16)
-        n = len(h)
-        if n >= 8 and h[4:8] in (b'ftyp', b'wide', b'mdat', b'moov'):
-            return True  # MP4 / MOV / M4V
-        if n >= 4 and h[:4] == b'\x1a\x45\xdf\xa3':
-            return True  # MKV / WebM
-        if n >= 12 and h[:4] == b'RIFF' and h[8:12] == b'AVI ':
-            return True  # AVI
-        if n >= 4 and h[:4] in (b'\x00\x00\x01\xba', b'\x00\x00\x01\xb3'):
-            return True  # MPEG-PS / MPEG video
-        if n >= 4 and h[:4] == b'FLV\x01':
-            return True  # FLV
-        if n >= 4 and h[:4] == b'\x30\x26\xb2\x75':
-            return True  # WMV / ASF
-    except OSError:
-        pass
-    return False
 
 
 class MainWindow(QMainWindow):
@@ -127,9 +97,21 @@ class MainWindow(QMainWindow):
         self._marker_a_ms: int | None = None
         self._marker_b_ms: int | None = None
 
+        # Playlist (dockable panel + background folder scanner)
+        self._playlist = PlaylistController(self._settings, parent=self)
+        self._playlist_dock = self._playlist.dock
+        self.addDockWidget(Qt.RightDockWidgetArea, self._playlist_dock)
+        # Non-animated separator moves apply immediately — the animation can land
+        # on a stale geometry when the central widget is a QOpenGLWidget.
+        self.setDockOptions(self.dockOptions() & ~QMainWindow.AnimatedDocks)
+        self._playlist_dock.topLevelChanged.connect(self._nudge_dock_layout)
+        self._playing_from_playlist = False
+        self._dock_visible_before_fs = False
+
         self._build_menus()
         self._bind_signals()
         self._bind_shortcuts()
+        self._restore_playlist_ui_state()
 
         # Apply saved volume after everything is wired
         self.video_widget.set_volume(self._settings.volume())
@@ -157,6 +139,13 @@ class MainWindow(QMainWindow):
         settings_act.triggered.connect(self._open_settings)
         tools_menu.addAction(settings_act)
 
+        view_menu = mb.addMenu(tr('&View'))
+        self._playlist_act = QAction(tr('&Playlist'), self)
+        self._playlist_act.setCheckable(True)
+        self._playlist_act.setShortcut('Ctrl+L')
+        self._playlist_act.triggered.connect(self._playlist_dock.setVisible)
+        view_menu.addAction(self._playlist_act)
+
         help_menu = mb.addMenu(tr('&Help'))
         about_act = QAction(tr('&About Vidmd...'), self)
         about_act.triggered.connect(self._open_about)
@@ -178,6 +167,12 @@ class MainWindow(QMainWindow):
         self._log_btn.setCheckable(True)
         self._log_btn.setIcon(QApplication.style().standardIcon(QStyle.SP_FileDialogDetailedView))
 
+        self._pl_btn = QPushButton('▤')
+        self._pl_btn.setToolTip(tr('Playlist (Ctrl+L)'))
+        self._pl_btn.setFixedWidth(28)
+        self._pl_btn.setCheckable(True)
+        self._pl_btn.clicked.connect(self._playlist_dock.setVisible)
+
         self._fs_btn = QPushButton('⛶')
         self._fs_btn.setToolTip(tr('Full Screen (F11)'))
         self._fs_btn.setFixedWidth(28)
@@ -191,6 +186,8 @@ class MainWindow(QMainWindow):
 
         corner_layout.addWidget(self._save_btn)
         corner_layout.addWidget(self._log_btn)
+        corner_layout.addSpacing(8)
+        corner_layout.addWidget(self._pl_btn)
         corner_layout.addSpacing(8)
         corner_layout.addWidget(self._fs_btn)
         corner_layout.addWidget(self._pin_btn)
@@ -239,6 +236,11 @@ class MainWindow(QMainWindow):
         self._save_btn.clicked.connect(lambda: self._frame_saver.save_frame(self))
         self._log_btn.clicked.connect(self._on_log_toggled)
         self._pin_btn.clicked.connect(self._on_always_on_top_toggled)
+
+        # Playlist
+        self._playlist.play_path.connect(self._play_from_playlist)
+        self._playlist_dock.visibilityChanged.connect(self._playlist_act.setChecked)
+        self._playlist_dock.visibilityChanged.connect(self._pl_btn.setChecked)
 
         # Thumbnail preview
         pb = self._control_bar._progress
@@ -304,6 +306,10 @@ class MainWindow(QMainWindow):
             in_pt = self._marker_a_ms if self._marker_a_ms is not None else 0
             self.video_widget.seek_to_position(in_pt)
             self.video_widget.play()
+            return
+        # Loop off — advance the playlist when we're playing from it.
+        if self._playing_from_playlist and self._playlist.has_active_next():
+            self._playlist.advance()
             return
         # Loop off — default behaviour.
         self.video_widget.stop_polling()
@@ -541,17 +547,27 @@ class MainWindow(QMainWindow):
     # File open
     # ------------------------------------------------------------------ #
 
+    def _load_path(self, path: str, demuxer_format: str = None):
+        """Shared load sequence for the file dialog, drop-replace, and playlist."""
+        self._settings.set_last_directory(os.path.dirname(path))
+        self._stop_frame_walk()
+        self._reset_markers()
+        self.video_widget.open_file(path, demuxer_format=demuxer_format)
+        self._notify_worker_file(path)
+
+    def _play_from_playlist(self, path: str):
+        self._playing_from_playlist = True
+        self._load_path(path)
+
     def open_file_dialog(self):
         start_dir = self._settings.last_directory()
         path, _ = QFileDialog.getOpenFileName(
             self, tr('Open Video File'), start_dir, _video_filter()
         )
         if path:
-            self._settings.set_last_directory(os.path.dirname(path))
-            self._stop_frame_walk()
-            self._reset_markers()
-            self.video_widget.open_file(path)
-            self._notify_worker_file(path)
+            self._playing_from_playlist = False
+            self._playlist.clear_current_highlight()
+            self._load_path(path)
 
     # ------------------------------------------------------------------ #
     # Drag & Drop
@@ -564,33 +580,40 @@ class MainWindow(QMainWindow):
             event.ignore()
 
     def dropEvent(self, event):
-        urls = event.mimeData().urls()
-        if not urls:
-            return
-        path = urls[0].toLocalFile()
-        if not path:
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile()]
+        if not paths:
             return
 
+        dirs = [p for p in paths if os.path.isdir(p)]
+        files = [p for p in paths if not os.path.isdir(p)]
+
+        # A single plain file replaces the current video (legacy behaviour).
+        if not dirs and len(files) == 1:
+            self._drop_replace(files[0])
+            event.acceptProposedAction()
+            return
+
+        # Folder(s) or several files go to the playlist.
+        self._playlist_dock.show()
+        self._playlist.enqueue(paths, play_first=True)
+        event.acceptProposedAction()
+
+    def _drop_replace(self, path: str):
         ext = os.path.splitext(path)[1].lower()
         demuxer_format = None
-
-        if ext not in _KNOWN_VIDEO_EXTS:
-            if _probe_video_content(path):
+        if ext not in KNOWN_VIDEO_EXTS:
+            if probe_video_content(path):
                 pass  # magic bytes confirm video
             elif ext in ('.m', '.mp'):
                 demuxer_format = 'mp4'  # treat as MP4 per requirement
             else:
                 self._status_bar.showMessage(
-                    tr('File not recognized as video: {}').format(os.path.basename(path)), 4000)
-                event.ignore()
+                    tr('File not recognized as video: {}').format(
+                        os.path.basename(path)), 4000)
                 return
-
-        self._settings.set_last_directory(os.path.dirname(path))
-        self._stop_frame_walk()
-        self._reset_markers()
-        self.video_widget.open_file(path, demuxer_format=demuxer_format)
-        self._notify_worker_file(path)
-        event.acceptProposedAction()
+        self._playing_from_playlist = False
+        self._playlist.clear_current_highlight()
+        self._load_path(path, demuxer_format=demuxer_format)
 
     # ------------------------------------------------------------------ #
     # Fullscreen
@@ -600,6 +623,8 @@ class MainWindow(QMainWindow):
         if self.isFullScreen():
             self._exit_fullscreen()
         else:
+            self._dock_visible_before_fs = self._playlist_dock.isVisible()
+            self._playlist_dock.hide()
             self.showFullScreen()
             self.menuBar().hide()
             self.statusBar().hide()
@@ -609,6 +634,8 @@ class MainWindow(QMainWindow):
             self.showNormal()
             self.menuBar().show()
             self.statusBar().show()
+            if self._dock_visible_before_fs:
+                self._playlist_dock.show()
 
     # ------------------------------------------------------------------ #
     # Settings
@@ -625,10 +652,51 @@ class MainWindow(QMainWindow):
     def _open_about(self):
         AboutDialog(self).exec_()
 
+    # ------------------------------------------------------------------ #
+    # Playlist dock chrome persistence (not the queue contents)
+    # ------------------------------------------------------------------ #
+
+    def _nudge_dock_layout(self, *_):
+        # Re-assert size constraints after a dock/undock so a stale separator
+        # position can't persist (sticky with a QOpenGLWidget central widget).
+        self._playlist_dock.widget().updateGeometry()
+        self.centralWidget().updateGeometry()
+
+    def _restore_playlist_ui_state(self):
+        self._playlist.apply_persisted_state(
+            self._settings.playlist_repeat(),
+            self._settings.playlist_shuffle(),
+        )
+        # Geometry first: restoreState() sizes the dock relative to the window,
+        # so the window must already be its saved size or the dock is clamped
+        # to its minimum.
+        geometry = self._settings.window_geometry()
+        if geometry:
+            self.restoreGeometry(geometry)
+        state = self._settings.window_state()
+        if state:
+            self.restoreState(state)
+        else:
+            self._playlist_dock.hide()
+        visible = self._playlist_dock.isVisible()
+        self._playlist_act.setChecked(visible)
+        self._pl_btn.setChecked(visible)
+
+    def _save_playlist_ui_state(self):
+        # In full screen the dock is force-hidden; save the user's real choice.
+        if self.isFullScreen() and self._dock_visible_before_fs:
+            self._playlist_dock.setVisible(True)
+        self._settings.set_window_geometry(self.saveGeometry())
+        self._settings.set_window_state(self.saveState())
+        self._settings.set_playlist_repeat(self._playlist.repeat_mode())
+        self._settings.set_playlist_shuffle(self._playlist.shuffle())
+
     def closeEvent(self, event):
+        self._save_playlist_ui_state()
         self._thumb_shutdown.emit()
         self._thumb_thread.quit()
         self._thumb_thread.wait(3000)
+        self._playlist.shutdown()
         super().closeEvent(event)
 
     # ------------------------------------------------------------------ #
