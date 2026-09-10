@@ -6,6 +6,9 @@ from player.settings import (
     _speed_label,
     _DEFAULT_SPEEDS,
     DEFAULT_FRAME_INTERVALS,
+    DEFAULT_MOTION_SENSITIVITY,
+    DEFAULT_MOTION_SAMPLE_VALUE,
+    DEFAULT_MOTION_SAMPLE_UNIT,
 )
 
 
@@ -142,3 +145,63 @@ def test_window_geometry_roundtrip(mock_qs):
     geo = b'\x99geometry-blob'
     AppSettings().set_window_geometry(geo)
     mock_qs.setValue.assert_called_with('window_geometry', geo)
+
+
+# ---------------------------------------------------------------------------
+# AppSettings — motion-detection utility
+# ---------------------------------------------------------------------------
+
+def test_motion_defaults_literals():
+    assert DEFAULT_MOTION_SENSITIVITY == 50
+    assert DEFAULT_MOTION_SAMPLE_VALUE == 1.0
+    assert DEFAULT_MOTION_SAMPLE_UNIT == 'seconds'
+
+
+@pytest.mark.parametrize('raw, expected', [
+    (None, 50), (73, 73), (1, 1), (100, 100),
+    (0, 50), (150, 50), ('abc', 50),
+])
+def test_motion_sensitivity(mock_qs, raw, expected):
+    mock_qs.value.return_value = raw
+    assert AppSettings().motion_sensitivity() == expected
+
+
+def test_motion_sensitivity_roundtrip(mock_qs):
+    mock_qs.value.return_value = 50
+    AppSettings().set_motion_sensitivity(60)
+    mock_qs.setValue.assert_called_with('motion_sensitivity', 60)
+
+
+@pytest.mark.parametrize('raw, expected', [
+    (None, 1.0), (2.5, 2.5), (0, 1.0), (-3, 1.0), ('x', 1.0),
+])
+def test_motion_sample_value(mock_qs, raw, expected):
+    mock_qs.value.return_value = raw
+    assert AppSettings().motion_sample_value() == expected
+
+
+def test_motion_sample_value_roundtrip(mock_qs):
+    mock_qs.value.return_value = 1.0
+    AppSettings().set_motion_sample_value(2.0)
+    mock_qs.setValue.assert_called_with('motion_sample_value', 2.0)
+
+
+@pytest.mark.parametrize('raw, expected', [
+    ('seconds', 'seconds'), ('frames', 'frames'),
+    ('garbage', 'seconds'), ('', 'seconds'),
+])
+def test_motion_sample_unit(mock_qs, raw, expected):
+    mock_qs.value.return_value = raw
+    assert AppSettings().motion_sample_unit() == expected
+
+
+def test_motion_sample_unit_roundtrip(mock_qs):
+    mock_qs.value.return_value = 'seconds'
+    AppSettings().set_motion_sample_unit('frames')
+    mock_qs.setValue.assert_called_with('motion_sample_unit', 'frames')
+
+
+def test_motion_sample_unit_rejects_junk_on_write(mock_qs):
+    mock_qs.value.return_value = 'seconds'
+    AppSettings().set_motion_sample_unit('junk')
+    mock_qs.setValue.assert_called_with('motion_sample_unit', 'seconds')

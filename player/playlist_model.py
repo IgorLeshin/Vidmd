@@ -21,6 +21,7 @@ class RepeatMode(IntEnum):
 class PlaylistEntry:
     path: str
     missing: bool = False
+    motion: 'bool | None' = None   # None = not analyzed, True = motion, False = no motion
 
 
 def _norm(path: str) -> str:
@@ -126,6 +127,14 @@ class PlaylistModel:
     def mark_missing(self, index: int, missing: bool = True) -> None:
         if 0 <= index < len(self._entries):
             self._entries[index].missing = missing
+
+    def mark_motion(self, index: int, has_motion: 'bool | None') -> None:
+        if 0 <= index < len(self._entries):
+            self._entries[index].motion = has_motion
+
+    def clear_motion(self) -> None:
+        for e in self._entries:
+            e.motion = None
 
     def set_repeat(self, mode: RepeatMode) -> None:
         self.repeat = RepeatMode(mode)

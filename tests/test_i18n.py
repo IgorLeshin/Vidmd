@@ -38,3 +38,32 @@ def test_available_languages_contains_expected_codes():
     assert 'ru' in codes
     assert 'uk' in codes
     assert len(langs) == 3
+
+
+# --- motion-detection keys ------------------------------------------- #
+
+_MOTION_KEYS = [
+    'Motion detection', 'Sensitivity:', 'Sample every:', 'Sample unit:',
+    'seconds', 'frames', 'Analyze playlist for motion…',
+    'Analyze playlist for motion', 'Analyzing playlist for motion…',
+    'Cancel', 'The playlist has no analyzable files.',
+    '(no motion)', 'No motion detected',
+]
+
+
+def test_motion_keys_translated_ru():
+    set_language('ru')
+    assert tr('Motion detection') == 'Детектор движения'
+    assert tr('(no motion)') == '(нет движения)'
+
+
+def test_motion_keys_translated_uk():
+    set_language('uk')
+    assert tr('Motion detection') and tr('Motion detection') != 'Motion detection'
+
+
+def test_motion_keys_present_in_both_locales():
+    from player.locales import ru, uk
+    for key in _MOTION_KEYS:
+        assert key in ru.STRINGS, key
+        assert key in uk.STRINGS, key

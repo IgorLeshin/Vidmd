@@ -29,6 +29,10 @@ DEFAULT_FRAME_INTERVALS = [
     ('200 ms',   200.0),
 ]
 
+DEFAULT_MOTION_SENSITIVITY = 50       # 1..100
+DEFAULT_MOTION_SAMPLE_VALUE = 1.0     # step between sampled frames
+DEFAULT_MOTION_SAMPLE_UNIT = 'seconds'
+
 
 def _speed_label(val: float) -> str:
     return f'{val:g}x'
@@ -133,6 +137,41 @@ class AppSettings:
 
     def set_playlist_shuffle(self, on: bool):
         self._s.setValue('playlist_shuffle', bool(on))
+
+    # ---- motion-detection utility ---- #
+
+    _MOTION_SAMPLE_UNITS = ('seconds', 'frames')
+
+    def motion_sensitivity(self) -> int:
+        try:
+            v = int(self._s.value('motion_sensitivity',
+                                  DEFAULT_MOTION_SENSITIVITY, int))
+        except (TypeError, ValueError):
+            return DEFAULT_MOTION_SENSITIVITY
+        return v if 1 <= v <= 100 else DEFAULT_MOTION_SENSITIVITY
+
+    def set_motion_sensitivity(self, v: int):
+        self._s.setValue('motion_sensitivity', int(v))
+
+    def motion_sample_value(self) -> float:
+        try:
+            v = float(self._s.value('motion_sample_value',
+                                    DEFAULT_MOTION_SAMPLE_VALUE, float))
+        except (TypeError, ValueError):
+            return DEFAULT_MOTION_SAMPLE_VALUE
+        return v if v > 0 else DEFAULT_MOTION_SAMPLE_VALUE
+
+    def set_motion_sample_value(self, v: float):
+        self._s.setValue('motion_sample_value', float(v))
+
+    def motion_sample_unit(self) -> str:
+        raw = self._s.value('motion_sample_unit', DEFAULT_MOTION_SAMPLE_UNIT, str)
+        return raw if raw in self._MOTION_SAMPLE_UNITS else DEFAULT_MOTION_SAMPLE_UNIT
+
+    def set_motion_sample_unit(self, unit: str):
+        self._s.setValue(
+            'motion_sample_unit',
+            unit if unit in self._MOTION_SAMPLE_UNITS else DEFAULT_MOTION_SAMPLE_UNIT)
 
     _THUMB_SIZES = [(160, 90), (240, 135), (320, 180)]
     _THUMB_DEFAULT = (240, 135)
@@ -264,6 +303,7 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget()
 
         tabs.addTab(self._build_playback_tab(), tr('Playback'))
+        tabs.addTab(self._build_motion_tab(), tr('Motion detection'))
         tabs.addTab(self._build_interface_tab(), tr('Interface'))
         tabs.addTab(self._build_advanced_tab(), tr('Advanced'))
 
@@ -337,6 +377,39 @@ class SettingsDialog(QDialog):
         fi_widget.setLayout(fi_box)
         fi_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         form.addRow(tr('Frame intervals:'), fi_widget)
+
+        return page
+
+    def _build_motion_tab(self) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+
+        self._motion_sens = QSpinBox()
+        self._motion_sens.setRange(1, 100)
+        self._motion_sens.setSingleStep(5)
+        self._motion_sens.setValue(self._settings.motion_sensitivity())
+        form.addRow(tr('Sensitivity:'), self._motion_sens)
+
+        self._motion_value = QDoubleSpinBox()
+        self._motion_value.setDecimals(2)
+        self._motion_value.setRange(0.05, 3600.0)
+        self._motion_value.setSingleStep(0.5)
+        self._motion_value.setValue(self._settings.motion_sample_value())
+        form.addRow(tr('Sample every:'), self._motion_value)
+
+        self._motion_unit = QComboBox()
+        self._motion_unit.addItem(tr('seconds'), 'seconds')
+        self._motion_unit.addItem(tr('frames'), 'frames')
+        self._motion_unit.setCurrentIndex(
+            0 if self._settings.motion_sample_unit() == 'seconds' else 1)
+        form.addRow(tr('Sample unit:'), self._motion_unit)
+
+        note = QLabel(tr('The first and last frame of every file are always '
+                         'compared. Files with no detected motion are '
+                         'highlighted in the playlist.'))
+        note.setWordWrap(True)
+        note.setStyleSheet('color: gray; font-size: 10px;')
+        form.addRow('', note)
 
         return page
 
@@ -515,6 +588,9 @@ class SettingsDialog(QDialog):
         self._settings.set_thumbnail_size(w, h)
         self._settings.set_speeds(self._speeds)
         self._settings.set_frame_intervals(self._intervals)
+        self._settings.set_motion_sensitivity(self._motion_sens.value())
+        self._settings.set_motion_sample_value(self._motion_value.value())
+        self._settings.set_motion_sample_unit(self._motion_unit.currentData())
         self._settings.set_log_path(self._log_path_edit.text().strip())
         self._settings.set_language(self._lang_combo.currentData())
         self.accept()

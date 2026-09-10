@@ -146,6 +146,10 @@ class MainWindow(QMainWindow):
         settings_act = QAction(tr('&Settings...'), self)
         settings_act.triggered.connect(self._open_settings)
         tools_menu.addAction(settings_act)
+        tools_menu.addSeparator()
+        motion_act = QAction(tr('Analyze playlist for motion…'), self)
+        motion_act.triggered.connect(self._analyze_playlist_motion)
+        tools_menu.addAction(motion_act)
 
         view_menu = mb.addMenu(tr('&View'))
         self._playlist_act = QAction(tr('&Playlist'), self)
@@ -686,6 +690,12 @@ class MainWindow(QMainWindow):
             self._control_bar.set_frame_intervals(self._settings.frame_intervals())
             if self.video_widget.current_path:
                 self._notify_worker_file(self.video_widget.current_path)
+
+    def _analyze_playlist_motion(self):
+        self._playlist_dock.show()
+        self._playlist_act.setChecked(True)
+        self._pl_btn.setChecked(True)
+        self._playlist.analyze_motion()
 
     def _open_about(self):
         AboutDialog(self).exec_()

@@ -139,6 +139,52 @@ def test_mark_missing_flags_entry():
     assert m.entries()[1].missing is False
 
 
+# --- motion tri-state -------------------------------------------- #
+
+def test_entry_motion_defaults_none():
+    from player.playlist_model import PlaylistEntry
+    assert PlaylistEntry('/x.mp4').motion is None
+    assert _model(1).entries()[0].motion is None
+
+
+@pytest.mark.parametrize('value', [True, False, None])
+def test_mark_motion_sets_tristate(value):
+    m = _model(2)
+    m.mark_motion(1, value)
+    assert m.entries()[1].motion is value
+
+
+def test_mark_motion_out_of_range_is_noop():
+    m = _model(2)
+    m.mark_motion(-1, True)
+    m.mark_motion(9, True)
+    assert [e.motion for e in m.entries()] == [None, None]
+
+
+def test_clear_motion_resets_all():
+    m = _model(3)
+    m.mark_motion(0, True)
+    m.mark_motion(2, False)
+    m.clear_motion()
+    assert [e.motion for e in m.entries()] == [None, None, None]
+
+
+def test_reorder_preserves_motion_flag():
+    m = _model(3)
+    m.mark_motion(0, False)
+    m.reorder(['/v/2.mp4', '/v/1.mp4', '/v/0.mp4'])
+    assert m.entries()[2].path == '/v/0.mp4'
+    assert m.entries()[2].motion is False
+
+
+def test_remove_preserves_motion_on_survivors():
+    m = _model(3)
+    m.mark_motion(2, True)
+    m.remove([0])
+    assert m.entries()[-1].path == '/v/2.mp4'
+    assert m.entries()[-1].motion is True
+
+
 # --- empty list ---------------------------------------------------- #
 
 def test_navigation_on_empty_list_returns_none():

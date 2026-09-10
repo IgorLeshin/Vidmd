@@ -116,6 +116,7 @@ class PlaylistDock(QDockWidget):
     prev_requested = pyqtSignal()
     repeat_mode_changed = pyqtSignal(int)
     shuffle_toggled = pyqtSignal(bool)
+    analyze_motion_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(tr('Playlist'), parent)
@@ -155,6 +156,7 @@ class PlaylistDock(QDockWidget):
         self._up_btn = _glyph_button('▲', tr('Move up'))
         self._repeat_btn = _glyph_button('🔁', tr('Repeat: off'), checkable=True)
         self._shuffle_btn = _glyph_button('🔀', tr('Shuffle'), checkable=True)
+        self._analyze_btn = _glyph_button('🔍', tr('Analyze playlist for motion…'))
 
         # Match the player's other buttons — icon-only QPushButtons render taller
         # than text ones on Windows, so pin the height to a plain text button.
@@ -162,13 +164,14 @@ class PlaylistDock(QDockWidget):
         for b in (self._add_files_btn, self._add_folder_btn,
                   self._remove_btn, self._clear_btn,
                   self._prev_btn, self._next_btn, self._down_btn, self._up_btn,
-                  self._repeat_btn, self._shuffle_btn):
+                  self._repeat_btn, self._shuffle_btn, self._analyze_btn):
             b.setFixedSize(_BTN_W, btn_h)
 
         top_bar = FlowLayout(margin=0, spacing=8)
         top_bar.addWidget(_group(self._add_files_btn, self._add_folder_btn))
         top_bar.addWidget(_group(self._down_btn, self._up_btn))
         top_bar.addStretch()
+        top_bar.addWidget(_group(self._analyze_btn))
         top_bar.addWidget(_group(self._remove_btn, self._clear_btn))
         root.addLayout(top_bar)
 
@@ -195,6 +198,7 @@ class PlaylistDock(QDockWidget):
         self._down_btn.clicked.connect(lambda: self._nudge(1))
         self._repeat_btn.clicked.connect(self._on_repeat_click)
         self._shuffle_btn.toggled.connect(self.shuffle_toggled)
+        self._analyze_btn.clicked.connect(self.analyze_motion_requested)
         self._list.play_requested.connect(self.play_requested)
         self._list.delete_pressed.connect(self._emit_remove)
         self._list.reordered.connect(self.reordered)
@@ -218,11 +222,16 @@ class PlaylistDock(QDockWidget):
             label = os.path.basename(entry.path) or entry.path
             if entry.missing:
                 label = f'{label}  {tr("(missing)")}'
+            elif entry.motion is False:
+                label = f'{label}  {tr("(no motion)")}'
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, entry.path)
-            item.setToolTip(entry.path)
+            item.setToolTip(entry.path if entry.motion is not False
+                            else f'{entry.path}\n{tr("No motion detected")}')
             if entry.missing:
-                item.setForeground(QColor(150, 150, 150))
+                item.setForeground(QColor(150, 150, 150))     # grey — wins
+            elif entry.motion is False:
+                item.setForeground(QColor(200, 140, 0))       # amber — review me
             font = item.font()
             font.setBold(i == current_index)
             item.setFont(font)
@@ -237,6 +246,10 @@ class PlaylistDock(QDockWidget):
         elif current_index is not None and 0 <= current_index < self._list.count():
             self._list.setCurrentRow(current_index)
         self._list.blockSignals(False)
+
+    def selected_paths(self) -> list:
+        """Paths of the currently selected rows (order not guaranteed)."""
+        return [i.data(Qt.UserRole) for i in self._list.selectedItems()]
 
     def set_repeat_mode(self, mode):
         self._repeat = RepeatMode(mode)

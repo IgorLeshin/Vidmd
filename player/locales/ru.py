@@ -146,6 +146,23 @@ STRINGS: dict = {
     'Log files (*.log);;All files (*)': 'Лог-файлы (*.log);;Все файлы (*)',
     '(default: next to main.py)':    '(по умолчанию — рядом с main.py)',
 
+    # motion detection
+    'Motion detection':              'Детектор движения',
+    'Sensitivity:':                  'Чувствительность:',
+    'Sample every:':                 'Шаг выборки:',
+    'Sample unit:':                  'Единица шага:',
+    'seconds':                       'секунды',
+    'frames':                        'кадры',
+    'The first and last frame of every file are always compared. Files with no detected motion are highlighted in the playlist.':
+        'Первый и последний кадр каждого файла всегда сравниваются. Файлы без обнаруженного движения выделяются в плейлисте.',
+    'Analyze playlist for motion…':  'Проверить плейлист на движение…',
+    'Analyze playlist for motion':   'Проверка плейлиста на движение',
+    'Analyzing playlist for motion…': 'Анализ плейлиста на движение…',
+    'Cancel':                        'Отмена',
+    'The playlist has no analyzable files.': 'В плейлисте нет файлов для анализа.',
+    '(no motion)':                   '(нет движения)',
+    'No motion detected':            'Движение не обнаружено',
+
     # about dialog
     'About Vidmd':                   'О программе Vidmd',
     'A lightweight video player for Windows.': 'Лёгкий видеоплеер для Windows.',
