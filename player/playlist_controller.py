@@ -8,12 +8,16 @@ tree can't freeze the UI (same idiom as ``ThumbnailWorker``).
 import os
 
 from PyQt5.QtCore import QObject, QThread, pyqtSignal
-from PyQt5.QtWidgets import QFileDialog
+from PyQt5.QtWidgets import QFileDialog, QMessageBox
 
 from player.i18n import tr
 from player.media_scan import is_video_file, probe_video_content, scan_folder
+from player import playlist_io
 from player.playlist_model import PlaylistModel, RepeatMode
 from player.playlist_panel import PlaylistDock
+
+_REPEAT_NAME = {RepeatMode.OFF: 'off', RepeatMode.ALL: 'all', RepeatMode.ONE: 'one'}
+_REPEAT_FROM_NAME = {v: k for k, v in _REPEAT_NAME.items()}
 
 
 def _video_filter() -> str:
@@ -122,6 +126,50 @@ class PlaylistController(QObject):
         self.dock.set_repeat_mode(RepeatMode(repeat))
         self.dock.set_shuffle(bool(shuffle))
 
+    # ---- save / load the queue to a JSON playlist file ---- #
+
+    def save_to_file(self, path: str) -> None:
+        paths = [e.path for e in self._model.entries()]
+        text = playlist_io.to_json(
+            paths, path,
+            repeat=_REPEAT_NAME[self._model.repeat],
+            shuffle=self._model.shuffle,
+        )
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        except OSError as e:
+            QMessageBox.warning(
+                self.dock, tr('Save Playlist'),
+                tr('Could not save playlist: {}').format(e))
+            return
+        self._settings.set_last_directory(os.path.dirname(path))
+
+    def load_from_file(self, path: str) -> None:
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                text = f.read()
+        except OSError as e:
+            QMessageBox.warning(
+                self.dock, tr('Open Playlist'),
+                tr('Could not open playlist: {}').format(e))
+            return
+        try:
+            loaded = playlist_io.from_json(text, path)
+        except ValueError:
+            QMessageBox.warning(
+                self.dock, tr('Open Playlist'),
+                tr('Not a valid Vidmd playlist file'))
+            return
+
+        self._model.add_paths(loaded.items)        # append + dedup by path
+        self.apply_persisted_state(
+            int(_REPEAT_FROM_NAME[loaded.repeat]), loaded.shuffle)
+        for i, entry in enumerate(self._model.entries()):
+            self._model.mark_missing(i, not os.path.exists(entry.path))
+        self._settings.set_last_directory(os.path.dirname(path))
+        self._refresh()
+
     def shutdown(self) -> None:
         self._thread.quit()
         self._thread.wait(3000)
@@ -171,9 +219,42 @@ class PlaylistController(QObject):
     def _play_row(self, row: int) -> None:
         self._play_index(row)
 
-    def _remove(self, rows) -> None:
+    def _remove(self, rows, delete_from_disk: bool = False) -> None:
+        if delete_from_disk:
+            entries = self._model.entries()
+            on_disk = [entries[r].path for r in rows
+                       if 0 <= r < len(entries) and os.path.isfile(entries[r].path)]
+            if on_disk and not self._confirm_disk_delete(len(on_disk)):
+                return
+            errors = self._erase_files(on_disk)
+            if errors:
+                QMessageBox.warning(
+                    self.dock, tr('Delete files from disk'),
+                    tr('Could not delete some files:\n{}').format('\n'.join(errors)))
         self._model.remove(rows)
         self._refresh()
+
+    def _confirm_disk_delete(self, count: int) -> bool:
+        box = QMessageBox(self.dock)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr('Delete files from disk'))
+        box.setText(tr('Delete the selected files from disk?'))
+        box.setInformativeText(
+            tr('{} file(s) will be permanently deleted. This cannot be undone.')
+            .format(count))
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec_() == QMessageBox.Yes
+
+    @staticmethod
+    def _erase_files(paths) -> list:
+        errors = []
+        for p in paths:
+            try:
+                os.remove(p)
+            except OSError as e:
+                errors.append(f'{os.path.basename(p)}: {e}')
+        return errors
 
     def _clear(self) -> None:
         self._model.clear()

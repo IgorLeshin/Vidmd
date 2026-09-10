@@ -25,7 +25,16 @@ STRINGS: dict = {
     'Remove':                        'Прибрати',
     'Clear':                         'Очистити',
     'Remove selected':               'Прибрати вибране',
+    'Remove selected (hold Shift to delete files from disk)':
+        'Прибрати вибране (з Shift — видалити файли з диска)',
     'Clear playlist':                'Очистити список',
+    'Delete files from disk':        'Видалення файлів з диска',
+    'Delete the selected files from disk?':
+        'Ви хочете видалити файли з диска?',
+    '{} file(s) will be permanently deleted. This cannot be undone.':
+        'Буде безповоротно видалено файлів: {}. Цю дію не можна скасувати.',
+    'Could not delete some files:\n{}':
+        'Не вдалося видалити деякі файли:\n{}',
     'Previous track':                'Попередній ролик',
     'Next track':                    'Наступний ролик',
     'Move up':                       'Перемістити вгору',
@@ -37,6 +46,17 @@ STRINGS: dict = {
     '(missing)':                     '(немає файлу)',
     'Add files to playlist':         'Додати файли до списку',
     'Add folder to playlist':        'Додати теку до списку',
+
+    # playlist — save / load
+    'Save Playlist...':                      'Зберегти список...',
+    'Open Playlist...':                      'Відкрити список...',
+    'Save Playlist':                         'Зберегти список',
+    'Open Playlist':                         'Відкрити список',
+    'Vidmd playlist (*.vidmd.json *.json)':  'Список Vidmd (*.vidmd.json *.json)',
+    'Playlist saved':                        'Список збережено',
+    'Could not save playlist: {}':           'Не вдалося зберегти список: {}',
+    'Could not open playlist: {}':           'Не вдалося відкрити список: {}',
+    'Not a valid Vidmd playlist file':       'Це не файл списку Vidmd',
 
     # main_window — status bar
     'No file loaded':                'Файл не завантажено',

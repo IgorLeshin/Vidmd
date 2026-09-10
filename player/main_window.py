@@ -18,6 +18,7 @@ from player.preview_popup import PreviewPopup
 from player.about_dialog import AboutDialog
 from player.i18n import tr
 from player.media_scan import KNOWN_VIDEO_EXTS, probe_video_content
+from player import playlist_io
 from player.playlist_controller import PlaylistController
 from player import debug_log
 
@@ -128,6 +129,13 @@ class MainWindow(QMainWindow):
         open_act.setShortcut('Ctrl+O')
         open_act.triggered.connect(self.open_file_dialog)
         file_menu.addAction(open_act)
+        file_menu.addSeparator()
+        open_pl_act = QAction(tr('Open Playlist...'), self)
+        open_pl_act.triggered.connect(self._open_playlist_dialog)
+        file_menu.addAction(open_pl_act)
+        save_pl_act = QAction(tr('Save Playlist...'), self)
+        save_pl_act.triggered.connect(self._save_playlist_dialog)
+        file_menu.addAction(save_pl_act)
         file_menu.addSeparator()
         exit_act = QAction(tr('E&xit'), self)
         exit_act.setShortcut('Alt+F4')
@@ -569,6 +577,29 @@ class MainWindow(QMainWindow):
             self._playlist.clear_current_highlight()
             self._load_path(path)
 
+    def _playlist_filter(self) -> str:
+        return tr('Vidmd playlist (*.vidmd.json *.json)')
+
+    def _save_playlist_dialog(self):
+        start = self._settings.last_directory()
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr('Save Playlist'),
+            os.path.join(start, 'playlist.vidmd.json'), self._playlist_filter())
+        if not path:
+            return
+        if not path.lower().endswith('.json'):
+            path += '.vidmd.json'
+        self._playlist.save_to_file(path)
+        self._status_bar.showMessage(tr('Playlist saved'), 4000)
+
+    def _open_playlist_dialog(self):
+        start = self._settings.last_directory()
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr('Open Playlist'), start, self._playlist_filter())
+        if path:
+            self._playlist_dock.show()
+            self._playlist.load_from_file(path)
+
     # ------------------------------------------------------------------ #
     # Drag & Drop
     # ------------------------------------------------------------------ #
@@ -586,6 +617,13 @@ class MainWindow(QMainWindow):
 
         dirs = [p for p in paths if os.path.isdir(p)]
         files = [p for p in paths if not os.path.isdir(p)]
+
+        # A single playlist file is loaded into the queue, not played as video.
+        if not dirs and len(files) == 1 and playlist_io.looks_like_playlist(files[0]):
+            self._playlist_dock.show()
+            self._playlist.load_from_file(files[0])
+            event.acceptProposedAction()
+            return
 
         # A single plain file replaces the current video (legacy behaviour).
         if not dirs and len(files) == 1:

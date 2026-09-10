@@ -61,6 +61,7 @@ class _DropList(QListWidget):
     reordered = pyqtSignal(list)             # new path order
     external_paths_dropped = pyqtSignal(list)
     play_requested = pyqtSignal(int)
+    delete_pressed = pyqtSignal(bool)       # True -> Shift held: also erase files
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -71,6 +72,12 @@ class _DropList(QListWidget):
         self.setUniformItemSizes(True)
         self.itemDoubleClicked.connect(
             lambda it: self.play_requested.emit(self.row(it)))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Delete and self.selectedItems():
+            self.delete_pressed.emit(bool(event.modifiers() & Qt.ShiftModifier))
+            return
+        super().keyPressEvent(event)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
@@ -99,7 +106,7 @@ class _DropList(QListWidget):
 class PlaylistDock(QDockWidget):
     add_files_requested = pyqtSignal()
     add_folder_requested = pyqtSignal()
-    remove_requested = pyqtSignal(list)
+    remove_requested = pyqtSignal(list, bool)   # rows, delete files from disk
     clear_requested = pyqtSignal()
     play_requested = pyqtSignal(int)
     move_requested = pyqtSignal(int, int)
@@ -138,7 +145,9 @@ class PlaylistDock(QDockWidget):
         S = QStyle
         self._add_files_btn = _icon_button(S.SP_FileIcon, tr('Add files…'))
         self._add_folder_btn = _icon_button(S.SP_DirIcon, tr('Add folder…'))
-        self._remove_btn = _icon_button(S.SP_TrashIcon, tr('Remove selected'))
+        self._remove_btn = _icon_button(
+            S.SP_TrashIcon,
+            tr('Remove selected (hold Shift to delete files from disk)'))
         self._clear_btn = _icon_button(S.SP_DialogResetButton, tr('Clear playlist'))
         self._prev_btn = _icon_button(S.SP_MediaSkipBackward, tr('Previous track'))
         self._next_btn = _icon_button(S.SP_MediaSkipForward, tr('Next track'))
@@ -187,6 +196,7 @@ class PlaylistDock(QDockWidget):
         self._repeat_btn.clicked.connect(self._on_repeat_click)
         self._shuffle_btn.toggled.connect(self.shuffle_toggled)
         self._list.play_requested.connect(self.play_requested)
+        self._list.delete_pressed.connect(self._emit_remove)
         self._list.reordered.connect(self.reordered)
         self._list.external_paths_dropped.connect(self.external_paths_dropped)
 
@@ -242,9 +252,13 @@ class PlaylistDock(QDockWidget):
     # ------------------------------------------------------------------ #
 
     def _on_remove(self):
+        shift = bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+        self._emit_remove(shift)
+
+    def _emit_remove(self, delete_from_disk: bool):
         rows = sorted({self._list.row(i) for i in self._list.selectedItems()})
         if rows:
-            self.remove_requested.emit(rows)
+            self.remove_requested.emit(rows, bool(delete_from_disk))
 
     def _nudge(self, delta):
         row = self._list.currentRow()
