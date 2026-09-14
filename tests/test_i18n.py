@@ -47,7 +47,7 @@ _MOTION_KEYS = [
     'seconds', 'frames', 'Analyze playlist for motion…',
     'Analyze playlist for motion', 'Analyzing playlist for motion…',
     'Cancel', 'The playlist has no analyzable files.',
-    '(no motion)', 'No motion detected',
+    '(no motion)', 'No motion detected', 'Jump to detected motion',
 ]
 
 

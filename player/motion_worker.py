@@ -28,7 +28,7 @@ from player.motion_detector import (
 
 
 class MotionScanWorker(QObject):
-    file_analyzed = pyqtSignal(str, object)   # (path, True | False | None)
+    file_analyzed = pyqtSignal(str, object, object)  # (path, True|False|None, motion_ts_s)
     progress = pyqtSignal(int, int)           # (done_count, total)
     finished = pyqtSignal()
     error = pyqtSignal(str, str)              # (path, message)
@@ -58,15 +58,15 @@ class MotionScanWorker(QObject):
             for i, path in enumerate(paths):
                 if self._cancel.is_set():
                     break
-                result = None
+                result, motion_ts = None, None
                 try:
-                    result = self._analyze_one(path, config)
+                    result, motion_ts = self._analyze_one(path, config)
                 except Exception as e:                       # never abort the run
                     debug_log.log('MotionScanWorker: %s: %r' % (path, e))
                     self.error.emit(path, repr(e))
                 finally:
                     self._close_mpv()
-                self.file_analyzed.emit(path, result)
+                self.file_analyzed.emit(path, result, motion_ts)
                 self.progress.emit(i + 1, total)
         finally:
             self.finished.emit()
@@ -76,11 +76,17 @@ class MotionScanWorker(QObject):
     # ------------------------------------------------------------------ #
 
     def _analyze_one(self, path: str, cfg: MotionConfig):
+        """Returns ``(True|False|None, motion_ts_seconds|None)``.
+
+        ``motion_ts_seconds`` is the last known-static sample before the
+        exceedance that triggered a ``True`` result — a good "start of motion"
+        seek target — and is ``None`` for every other outcome.
+        """
         self._duration_s = 0.0
         self._fps = 0.0
         self._open_mpv(path)
         if self._mpv is None:
-            return None
+            return None, None
 
         duration_s, fps = self._wait_meta()
         interval_s = resolve_interval_seconds(
@@ -97,7 +103,7 @@ class MotionScanWorker(QObject):
         pairs = 0
         for idx, ts in enumerate(positions):
             if self._cancel.is_set():
-                return None
+                return None, None
 
             if idx == 0:
                 gray, landed = self._grab_at(ts, cfg, 'none')
@@ -123,9 +129,12 @@ class MotionScanWorker(QObject):
             if prev_gray is not None:
                 pairs += 1
                 if frame_diff_score(prev_gray, gray) > threshold:
-                    return True                              # early-exit: motion
+                    # early-exit: motion — anchor on the last static sample so
+                    # playback starts a touch before the motion, not after it.
+                    start_ts = prev_landed if prev_landed is not None else landed
+                    return True, start_ts
             prev_gray, prev_landed = gray, landed
-        return None if pairs == 0 else False
+        return (None, None) if pairs == 0 else (False, None)
 
     def _grab_at(self, seconds: float, cfg: MotionConfig, mode: str):
         """Seek (``mode='none'`` skips the seek) and grab a downscaled grayscale

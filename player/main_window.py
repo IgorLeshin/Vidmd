@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self.setDockOptions(self.dockOptions() & ~QMainWindow.AnimatedDocks)
         self._playlist_dock.topLevelChanged.connect(self._nudge_dock_layout)
         self._playing_from_playlist = False
+        self._current_motion_ms: 'int | None' = None
         self._dock_visible_before_fs = False
 
         self._build_menus()
@@ -243,6 +244,7 @@ class MainWindow(QMainWindow):
         cb.loop_toggled.connect(self._on_loop_toggled)
         cb.marker_a_clicked.connect(self._on_marker_a_clicked)
         cb.marker_b_clicked.connect(self._on_marker_b_clicked)
+        cb.jump_to_motion_clicked.connect(self._on_jump_to_motion_clicked)
 
         # Corner widget buttons
         self._save_btn.clicked.connect(lambda: self._frame_saver.save_frame(self))
@@ -251,6 +253,7 @@ class MainWindow(QMainWindow):
 
         # Playlist
         self._playlist.play_path.connect(self._play_from_playlist)
+        self._playlist.current_motion_updated.connect(self._on_current_motion_updated)
         self._playlist_dock.visibilityChanged.connect(self._playlist_act.setChecked)
         self._playlist_dock.visibilityChanged.connect(self._pl_btn.setChecked)
 
@@ -559,17 +562,30 @@ class MainWindow(QMainWindow):
     # File open
     # ------------------------------------------------------------------ #
 
-    def _load_path(self, path: str, demuxer_format: str = None):
+    def _load_path(self, path: str, demuxer_format: str = None, start_ms: int = None):
         """Shared load sequence for the file dialog, drop-replace, and playlist."""
         self._settings.set_last_directory(os.path.dirname(path))
         self._stop_frame_walk()
         self._reset_markers()
-        self.video_widget.open_file(path, demuxer_format=demuxer_format)
+        self.video_widget.open_file(path, demuxer_format=demuxer_format, start_ms=start_ms)
         self._notify_worker_file(path)
+        self._current_motion_ms = None
+        self._control_bar.set_jump_to_motion_enabled(False)
 
-    def _play_from_playlist(self, path: str):
+    def _play_from_playlist(self, path: str, start_ms=None):
         self._playing_from_playlist = True
-        self._load_path(path)
+        self._load_path(path, start_ms=start_ms)
+        self._current_motion_ms = start_ms
+        self._control_bar.set_jump_to_motion_enabled(start_ms is not None)
+
+    def _on_current_motion_updated(self, motion_ms) -> None:
+        """A motion scan (re-)analyzed the file that's currently open."""
+        self._current_motion_ms = motion_ms
+        self._control_bar.set_jump_to_motion_enabled(motion_ms is not None)
+
+    def _on_jump_to_motion_clicked(self) -> None:
+        if self._current_motion_ms is not None:
+            self.video_widget.seek_to_position(self._current_motion_ms)
 
     def open_file_dialog(self):
         start_dir = self._settings.last_directory()

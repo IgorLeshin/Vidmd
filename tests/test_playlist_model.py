@@ -185,6 +185,62 @@ def test_remove_preserves_motion_on_survivors():
     assert m.entries()[-1].motion is True
 
 
+# --- motion_ms (detected motion start position) --------------------- #
+
+def test_entry_motion_ms_defaults_none():
+    from player.playlist_model import PlaylistEntry
+    assert PlaylistEntry('/x.mp4').motion_ms is None
+    assert _model(1).entries()[0].motion_ms is None
+
+
+def test_mark_motion_sets_motion_ms():
+    m = _model(2)
+    m.mark_motion(1, True, 4200)
+    assert m.entries()[1].motion is True
+    assert m.entries()[1].motion_ms == 4200
+
+
+def test_mark_motion_defaults_motion_ms_to_none():
+    m = _model(2)
+    m.mark_motion(1, False)
+    assert m.entries()[1].motion_ms is None
+
+
+def test_clear_motion_resets_motion_ms():
+    m = _model(2)
+    m.mark_motion(0, True, 1000)
+    m.clear_motion()
+    assert m.entries()[0].motion_ms is None
+
+
+def test_reorder_preserves_motion_ms():
+    m = _model(3)
+    m.mark_motion(0, True, 500)
+    m.reorder(['/v/2.mp4', '/v/1.mp4', '/v/0.mp4'])
+    assert m.entries()[2].path == '/v/0.mp4'
+    assert m.entries()[2].motion_ms == 500
+
+
+def test_remove_preserves_motion_ms_on_survivors():
+    m = _model(3)
+    m.mark_motion(2, True, 750)
+    m.remove([0])
+    assert m.entries()[-1].path == '/v/2.mp4'
+    assert m.entries()[-1].motion_ms == 750
+
+
+def test_current_motion_ms_reads_current_entry():
+    m = _model(2)
+    m.mark_motion(1, True, 999)
+    m.set_current(1)
+    assert m.current_motion_ms() == 999
+
+
+def test_current_motion_ms_none_when_no_current():
+    m = _model(2)
+    assert m.current_motion_ms() is None
+
+
 # --- empty list ---------------------------------------------------- #
 
 def test_navigation_on_empty_list_returns_none():

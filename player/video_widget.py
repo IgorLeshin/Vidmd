@@ -211,7 +211,7 @@ class VideoWidget(QOpenGLWidget):
     # Playback controls
     # ------------------------------------------------------------------ #
 
-    def open_file(self, path: str, demuxer_format: str = None):
+    def open_file(self, path: str, demuxer_format: str = None, start_ms: int = None):
         self.current_path = path
         self._zoom = 1.0
         self._pan_x = 0.0
@@ -221,12 +221,16 @@ class VideoWidget(QOpenGLWidget):
         self._fps = 0.0
         self._duration_ms = 0
         self._position_ms = 0
-        log('open_file(%s) demuxer=%s' % (path, demuxer_format))
+        log('open_file(%s) demuxer=%s start_ms=%s' % (path, demuxer_format, start_ms))
         self._apply_view()
         try:
+            opts = []
             if demuxer_format:
-                self._mpv.command('loadfile', path, 'replace', 0,
-                                  f'demuxer-lavf-format={demuxer_format}')
+                opts.append(f'demuxer-lavf-format={demuxer_format}')
+            if start_ms:
+                opts.append(f'start={start_ms / 1000.0:.3f}')
+            if opts:
+                self._mpv.command('loadfile', path, 'replace', 0, ','.join(opts))
             else:
                 self._mpv.play(path)
             self._mpv.pause = False

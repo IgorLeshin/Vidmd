@@ -162,6 +162,7 @@ STRINGS: dict = {
     'The playlist has no analyzable files.': 'У плейлисті немає файлів для аналізу.',
     '(no motion)':                   '(немає руху)',
     'No motion detected':            'Рух не виявлено',
+    'Jump to detected motion':       'Перейти до виявленого руху',
 
     # about dialog
     'About Vidmd':                   'Про програму Vidmd',

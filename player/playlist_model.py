@@ -22,6 +22,7 @@ class PlaylistEntry:
     path: str
     missing: bool = False
     motion: 'bool | None' = None   # None = not analyzed, True = motion, False = no motion
+    motion_ms: 'int | None' = None  # position of detected motion start, if any
 
 
 def _norm(path: str) -> str:
@@ -128,13 +129,20 @@ class PlaylistModel:
         if 0 <= index < len(self._entries):
             self._entries[index].missing = missing
 
-    def mark_motion(self, index: int, has_motion: 'bool | None') -> None:
+    def mark_motion(self, index: int, has_motion: 'bool | None',
+                     motion_ms: 'int | None' = None) -> None:
         if 0 <= index < len(self._entries):
             self._entries[index].motion = has_motion
+            self._entries[index].motion_ms = motion_ms
 
     def clear_motion(self) -> None:
         for e in self._entries:
             e.motion = None
+            e.motion_ms = None
+
+    def current_motion_ms(self):
+        entry = self.current_entry()
+        return entry.motion_ms if entry else None
 
     def set_repeat(self, mode: RepeatMode) -> None:
         self.repeat = RepeatMode(mode)

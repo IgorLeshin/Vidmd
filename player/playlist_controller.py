@@ -7,8 +7,8 @@ tree can't freeze the UI (same idiom as ``ThumbnailWorker``).
 
 import os
 
-from PyQt5.QtCore import Qt, QObject, QThread, pyqtSignal
-from PyQt5.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
+from PyQt5.QtCore import QObject, QThread, pyqtSignal
+from PyQt5.QtWidgets import QFileDialog, QMessageBox
 
 from player import debug_log
 from player.i18n import tr
@@ -41,7 +41,8 @@ class _ScanWorker(QObject):
 
 
 class PlaylistController(QObject):
-    play_path = pyqtSignal(str)     # -> MainWindow._play_from_playlist
+    play_path = pyqtSignal(str, object)   # -> MainWindow._play_from_playlist (path, start_ms|None)
+    current_motion_updated = pyqtSignal(object)  # motion_ms|None, for the currently playing entry
     _scan_request = pyqtSignal(str)
     _motion_request = pyqtSignal(list, object)   # (paths, MotionConfig) -> worker.analyze
 
@@ -69,7 +70,7 @@ class PlaylistController(QObject):
         self._motion_worker.finished.connect(self._on_motion_finished)
         self._motion_worker.error.connect(self._on_motion_error)
         self._motion_thread.start()
-        self._motion_progress = None
+        self._motion_active = False
 
         self._wire()
         self._refresh()
@@ -93,6 +94,7 @@ class PlaylistController(QObject):
         d.repeat_mode_changed.connect(lambda m: self._model.set_repeat(RepeatMode(m)))
         d.shuffle_toggled.connect(self._model.set_shuffle)
         d.analyze_motion_requested.connect(self.analyze_motion)
+        d.scan_cancel_requested.connect(self._motion_worker.cancel)
 
     # ------------------------------------------------------------------ #
     # MainWindow-facing API
@@ -148,7 +150,7 @@ class PlaylistController(QObject):
         """Scan the playlist (or the current selection, if any) for motion and
         highlight the files that have none.
         """
-        if self._motion_progress is not None:
+        if self._motion_active:
             return                                          # a run is in progress
 
         selected = set(self.dock.selected_paths())
@@ -173,13 +175,9 @@ class PlaylistController(QObject):
                 self._model.mark_motion(i, None)
         self._refresh()
 
-        dlg = QProgressDialog(tr('Analyzing playlist for motion…'),
-                              tr('Cancel'), 0, len(wanted), self.dock)
-        dlg.setWindowModality(Qt.WindowModal)
-        dlg.setMinimumDuration(0)
-        dlg.setValue(0)
-        dlg.canceled.connect(self._motion_worker.cancel)
-        self._motion_progress = dlg
+        self._motion_active = True
+        self.dock.set_scanning(True)
+        self.dock.show_scan_progress(len(wanted))
         self._motion_request.emit(wanted, cfg)
 
     # -- persistence of the repeat / shuffle toggles (not the queue) -- #
@@ -265,7 +263,7 @@ class PlaylistController(QObject):
             if entry and os.path.exists(entry.path):
                 self._model.mark_missing(nxt, False)
                 self._refresh()
-                self.play_path.emit(entry.path)
+                self.play_path.emit(entry.path, entry.motion_ms)
                 return
             self._model.mark_missing(nxt, True)
         self._refresh()
@@ -284,32 +282,36 @@ class PlaylistController(QObject):
 
     # ---- motion scan callbacks (GUI thread) ---- #
 
-    def _on_motion_file(self, path: str, result) -> None:
+    def _on_motion_file(self, path: str, result, motion_ts) -> None:
+        motion_ms = int(motion_ts * 1000) if motion_ts is not None else None
         for i, e in enumerate(self._model.entries()):
             if e.path == path:
-                self._model.mark_motion(i, result)      # path lookup survives reorder
+                self._model.mark_motion(i, result, motion_ms)   # path lookup survives reorder
+                if i == self._model.current_index():
+                    self.current_motion_updated.emit(motion_ms)
 
     def _on_motion_progress(self, done: int, total: int) -> None:
-        if self._motion_progress is not None:
-            self._motion_progress.setMaximum(total)
-            self._motion_progress.setValue(done)
+        self.dock.update_scan_progress(done, total)
         self._refresh()                                  # repaint highlights per tick
 
     def _on_motion_error(self, path: str, message: str) -> None:
         debug_log.log('motion scan: %s: %s' % (path, message))
 
     def _on_motion_finished(self) -> None:
-        if self._motion_progress is not None:
-            self._motion_progress.reset()
-            self._motion_progress = None
+        self._motion_active = False
+        self.dock.hide_scan_progress()
+        self.dock.set_scanning(False)
         self._refresh()
+
+    def current_motion_ms(self):
+        return self._model.current_motion_ms()
 
     def _play_index(self, index: int) -> None:
         self._model.set_current(index)
         self._refresh()
         entry = self._model.current_entry()
         if entry:
-            self.play_path.emit(entry.path)
+            self.play_path.emit(entry.path, entry.motion_ms)
 
     def _play_row(self, row: int) -> None:
         self._play_index(row)

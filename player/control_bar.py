@@ -35,6 +35,7 @@ class ControlBar(QWidget):
     loop_toggled = pyqtSignal(bool)
     marker_a_clicked = pyqtSignal()
     marker_b_clicked = pyqtSignal()
+    jump_to_motion_clicked = pyqtSignal()
 
     def __init__(self, initial_volume: int = 80,
                  initial_speeds=None, initial_frame_intervals=None, parent=None):
@@ -128,6 +129,12 @@ class ControlBar(QWidget):
         self._btn_marker_b.setCheckable(True)
         self._btn_marker_b.clicked.connect(self.marker_b_clicked)
 
+        self._btn_jump_motion = QPushButton('🎯')
+        self._btn_jump_motion.setToolTip(tr('Jump to detected motion'))
+        self._btn_jump_motion.setFixedWidth(28)
+        self._btn_jump_motion.setEnabled(False)
+        self._btn_jump_motion.clicked.connect(self.jump_to_motion_clicked)
+
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
@@ -169,6 +176,7 @@ class ControlBar(QWidget):
         # Block 3
         row2.addWidget(self._btn_marker_a)
         row2.addWidget(self._btn_marker_b)
+        row2.addWidget(self._btn_jump_motion)
         row2.addWidget(spacer)
         row2.addWidget(vol_label)
         row2.addWidget(self._vol_slider)
@@ -228,6 +236,9 @@ class ControlBar(QWidget):
         self._btn_marker_b.blockSignals(True)
         self._btn_marker_b.setChecked(on)
         self._btn_marker_b.blockSignals(False)
+
+    def set_jump_to_motion_enabled(self, enabled: bool):
+        self._btn_jump_motion.setEnabled(enabled)
 
     def update_markers(self, a_ms: 'int | None', b_ms: 'int | None'):
         self._progress.set_markers(a_ms, b_ms)

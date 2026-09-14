@@ -12,7 +12,7 @@ from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QDockWidget, QWidget, QVBoxLayout, QHBoxLayout,
     QListWidget, QListWidgetItem, QAbstractItemView, QPushButton,
-    QApplication, QStyle,
+    QApplication, QStyle, QProgressBar,
 )
 
 from player.flow_layout import FlowLayout
@@ -117,6 +117,7 @@ class PlaylistDock(QDockWidget):
     repeat_mode_changed = pyqtSignal(int)
     shuffle_toggled = pyqtSignal(bool)
     analyze_motion_requested = pyqtSignal()
+    scan_cancel_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(tr('Playlist'), parent)
@@ -174,6 +175,23 @@ class PlaylistDock(QDockWidget):
         top_bar.addWidget(_group(self._analyze_btn))
         top_bar.addWidget(_group(self._remove_btn, self._clear_btn))
         root.addLayout(top_bar)
+
+        # Inline scan-progress row (hidden unless a motion scan is running) —
+        # embedded here instead of a modal QProgressDialog so the main window
+        # stays movable/minimizable even in "always on top" mode.
+        self._scan_row = QWidget()
+        self._scan_row.setVisible(False)
+        scan_lay = QHBoxLayout(self._scan_row)
+        scan_lay.setContentsMargins(0, 0, 0, 0)
+        scan_lay.setSpacing(4)
+        self._scan_progress = QProgressBar()
+        self._scan_progress.setTextVisible(True)
+        self._scan_cancel_btn = _icon_button(S.SP_DialogCancelButton, tr('Cancel'))
+        self._scan_cancel_btn.setFixedSize(_BTN_W, btn_h)
+        self._scan_cancel_btn.clicked.connect(self.scan_cancel_requested)
+        scan_lay.addWidget(self._scan_progress, 1)
+        scan_lay.addWidget(self._scan_cancel_btn)
+        root.addWidget(self._scan_row)
 
         self._list = _DropList()
         self._list.setMinimumWidth(0)
@@ -259,6 +277,29 @@ class PlaylistDock(QDockWidget):
         self._shuffle_btn.blockSignals(True)
         self._shuffle_btn.setChecked(bool(on))
         self._shuffle_btn.blockSignals(False)
+
+    def show_scan_progress(self, total: int) -> None:
+        self._scan_progress.setRange(0, total)
+        self._scan_progress.setValue(0)
+        self._scan_progress.setFormat(tr('Analyzing playlist for motion…') + '  %v/%m')
+        self._scan_row.setVisible(True)
+
+    def update_scan_progress(self, done: int, total: int) -> None:
+        self._scan_progress.setRange(0, total)
+        self._scan_progress.setValue(done)
+
+    def hide_scan_progress(self) -> None:
+        self._scan_row.setVisible(False)
+
+    def set_scanning(self, active: bool) -> None:
+        """Freeze the controls that mutate the queue while a scan is running —
+        the dock stays interactive (unlike the old modal progress dialog), but
+        indices must not shift under a scan in progress.
+        """
+        for b in (self._add_files_btn, self._add_folder_btn, self._remove_btn,
+                  self._clear_btn, self._down_btn, self._up_btn, self._analyze_btn):
+            b.setEnabled(not active)
+        self._list.setEnabled(not active)
 
     # ------------------------------------------------------------------ #
     # Internal handlers
