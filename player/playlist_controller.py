@@ -87,7 +87,7 @@ class PlaylistController(QObject):
         d.play_requested.connect(self._play_row)
         d.move_requested.connect(self._move)
         d.reordered.connect(self._reordered)
-        d.external_paths_dropped.connect(lambda paths: self.enqueue(paths))
+        d.external_paths_dropped.connect(self._on_external_dropped)
         d.next_requested.connect(self.advance)
         d.prev_requested.connect(self.go_prev)
         d.repeat_mode_changed.connect(lambda m: self._model.set_repeat(RepeatMode(m)))
@@ -97,6 +97,19 @@ class PlaylistController(QObject):
     # ------------------------------------------------------------------ #
     # MainWindow-facing API
     # ------------------------------------------------------------------ #
+
+    def _on_external_dropped(self, paths) -> None:
+        """Handle a drop onto the playlist dock itself.
+
+        A single ``*.vidmd.json`` playlist file is loaded into the queue
+        (mirrors ``MainWindow.dropEvent``'s handling of the same drop onto the
+        video area); everything else is enqueued as usual.
+        """
+        if (len(paths) == 1 and not os.path.isdir(paths[0])
+                and playlist_io.looks_like_playlist(paths[0])):
+            self.load_from_file(paths[0])
+            return
+        self.enqueue(paths)
 
     def enqueue(self, paths, play_first: bool = False) -> None:
         """Add dropped/chosen paths. Folders are scanned recursively (async).

@@ -198,7 +198,7 @@ Most shortcuts are bound via `QShortcut` in `MainWindow._bind_shortcuts()`. Fram
 - **Exactly one plain file, no folders** → `_drop_replace()`: legacy behaviour. The extension is checked against `media_scan.KNOWN_VIDEO_EXTS`; if unknown, `media_scan.probe_video_content()` reads the first 16 bytes and checks magic signatures (MP4/MOV `ftyp`, MKV `\x1a\x45\xdf\xa3`, AVI `RIFF…AVI `, MPEG-PS `\x00\x00\x01\xba`, FLV `FLV\x01`, WMV `\x30\x26\xb2\x75`). Failing both → rejected with a status-bar message. `.m`/`.mp` → `demuxer_format='mp4'`. On success `_playing_from_playlist` is cleared and `PlaylistController.clear_current_highlight()` un-bolds the queue.
 - **A folder, or more than one file** → the playlist dock is shown and `PlaylistController.enqueue(paths, play_first=True)` takes over (folders scanned recursively on a worker thread; the first newly-added item starts playing).
 
-A drop **onto the playlist dock itself** always only appends (`PlaylistDock` → `external_paths_dropped` → `PlaylistController.enqueue(..., play_first=False)`).
+A drop **onto the playlist dock itself** always only appends (`PlaylistDock` → `external_paths_dropped` → `PlaylistController._on_external_dropped`, which routes a single `*.vidmd.json` file to `load_from_file` — same check as `MainWindow.dropEvent` — and everything else to `enqueue(..., play_first=False)`).
 
 ### Playlist
 
