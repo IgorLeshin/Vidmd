@@ -39,6 +39,8 @@ class MotionScanWorker(QObject):
         self._seek_done = threading.Event()
         self._meta_evt = threading.Event()
         self._cancel = threading.Event()
+        self._skip_lock = threading.Lock()
+        self._skip = set()
         self._duration_s = 0.0
         self._fps = 0.0
 
@@ -50,14 +52,32 @@ class MotionScanWorker(QObject):
         """Stop the current run as soon as possible (cross-thread safe)."""
         self._cancel.set()
 
+    def skip(self, path: str) -> None:
+        """Drop ``path`` from the run in progress (cross-thread safe) — used
+        when a file is removed from the playlist while it's still queued or
+        being analyzed, so removing it actually stops the scan from touching
+        it instead of silently finishing the work for a file that's gone.
+        """
+        with self._skip_lock:
+            self._skip.add(path)
+
+    def _is_skipped(self, path: str) -> bool:
+        with self._skip_lock:
+            return path in self._skip
+
     @pyqtSlot(list, object)
     def analyze(self, paths: list, config: MotionConfig) -> None:
         self._cancel.clear()
+        with self._skip_lock:
+            self._skip.clear()
         total = len(paths)
         try:
             for i, path in enumerate(paths):
                 if self._cancel.is_set():
                     break
+                if self._is_skipped(path):
+                    self.progress.emit(i + 1, total)
+                    continue
                 result, motion_ts = None, None
                 try:
                     result, motion_ts = self._analyze_one(path, config)
@@ -102,7 +122,7 @@ class MotionScanWorker(QObject):
         prev_landed = None
         pairs = 0
         for idx, ts in enumerate(positions):
-            if self._cancel.is_set():
+            if self._cancel.is_set() or self._is_skipped(path):
                 return None, None
 
             if idx == 0:

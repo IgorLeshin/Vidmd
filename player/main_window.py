@@ -109,6 +109,8 @@ class MainWindow(QMainWindow):
         self._playing_from_playlist = False
         self._current_motion_ms: 'int | None' = None
         self._dock_visible_before_fs = False
+        self._motion_mode = False
+        self._dock_visible_before_motion_mode: 'bool | None' = None
 
         self._build_menus()
         self._bind_signals()
@@ -147,10 +149,6 @@ class MainWindow(QMainWindow):
         settings_act = QAction(tr('&Settings...'), self)
         settings_act.triggered.connect(self._open_settings)
         tools_menu.addAction(settings_act)
-        tools_menu.addSeparator()
-        motion_act = QAction(tr('Analyze playlist for motion…'), self)
-        motion_act.triggered.connect(self._analyze_playlist_motion)
-        tools_menu.addAction(motion_act)
 
         view_menu = mb.addMenu(tr('&View'))
         self._playlist_act = QAction(tr('&Playlist'), self)
@@ -158,6 +156,10 @@ class MainWindow(QMainWindow):
         self._playlist_act.setShortcut('Ctrl+L')
         self._playlist_act.triggered.connect(self._playlist_dock.setVisible)
         view_menu.addAction(self._playlist_act)
+        self._motion_mode_act = QAction(tr('Motion detector mode'), self)
+        self._motion_mode_act.setCheckable(True)
+        self._motion_mode_act.toggled.connect(self._set_motion_mode)
+        view_menu.addAction(self._motion_mode_act)
 
         help_menu = mb.addMenu(tr('&Help'))
         about_act = QAction(tr('&About Vidmd...'), self)
@@ -186,6 +188,12 @@ class MainWindow(QMainWindow):
         self._pl_btn.setCheckable(True)
         self._pl_btn.clicked.connect(self._playlist_dock.setVisible)
 
+        self._motion_mode_btn = QPushButton('🎥')
+        self._motion_mode_btn.setToolTip(tr('Motion detector mode'))
+        self._motion_mode_btn.setFixedWidth(28)
+        self._motion_mode_btn.setCheckable(True)
+        self._motion_mode_btn.toggled.connect(self._set_motion_mode)
+
         self._fs_btn = QPushButton('⛶')
         self._fs_btn.setToolTip(tr('Full Screen (F11)'))
         self._fs_btn.setFixedWidth(28)
@@ -201,6 +209,7 @@ class MainWindow(QMainWindow):
         corner_layout.addWidget(self._log_btn)
         corner_layout.addSpacing(8)
         corner_layout.addWidget(self._pl_btn)
+        corner_layout.addWidget(self._motion_mode_btn)
         corner_layout.addSpacing(8)
         corner_layout.addWidget(self._fs_btn)
         corner_layout.addWidget(self._pin_btn)
@@ -254,6 +263,7 @@ class MainWindow(QMainWindow):
         # Playlist
         self._playlist.play_path.connect(self._play_from_playlist)
         self._playlist.current_motion_updated.connect(self._on_current_motion_updated)
+        self._playlist.scanning_changed.connect(self._on_motion_scanning_changed)
         self._playlist_dock.visibilityChanged.connect(self._playlist_act.setChecked)
         self._playlist_dock.visibilityChanged.connect(self._pl_btn.setChecked)
 
@@ -681,8 +691,9 @@ class MainWindow(QMainWindow):
         if self.isFullScreen():
             self._exit_fullscreen()
         else:
-            self._dock_visible_before_fs = self._playlist_dock.isVisible()
-            self._playlist_dock.hide()
+            if not self._motion_mode:
+                self._dock_visible_before_fs = self._playlist_dock.isVisible()
+                self._playlist_dock.hide()
             self.showFullScreen()
             self.menuBar().hide()
             self.statusBar().hide()
@@ -692,7 +703,7 @@ class MainWindow(QMainWindow):
             self.showNormal()
             self.menuBar().show()
             self.statusBar().show()
-            if self._dock_visible_before_fs:
+            if not self._motion_mode and self._dock_visible_before_fs:
                 self._playlist_dock.show()
 
     # ------------------------------------------------------------------ #
@@ -707,11 +718,32 @@ class MainWindow(QMainWindow):
             if self.video_widget.current_path:
                 self._notify_worker_file(self.video_widget.current_path)
 
-    def _analyze_playlist_motion(self):
-        self._playlist_dock.show()
-        self._playlist_act.setChecked(True)
-        self._pl_btn.setChecked(True)
-        self._playlist.analyze_motion()
+    def _set_motion_mode(self, on: bool) -> None:
+        if on == self._motion_mode:
+            return
+        self._motion_mode = on
+
+        self._motion_mode_act.blockSignals(True)
+        self._motion_mode_act.setChecked(on)
+        self._motion_mode_act.blockSignals(False)
+        self._motion_mode_btn.blockSignals(True)
+        self._motion_mode_btn.setChecked(on)
+        self._motion_mode_btn.blockSignals(False)
+
+        if on:
+            self._dock_visible_before_motion_mode = self._playlist_dock.isVisible()
+            self._playlist_dock.show()
+        elif self._dock_visible_before_motion_mode is not None:
+            self._playlist_dock.setVisible(self._dock_visible_before_motion_mode)
+
+        self._playlist_act.setEnabled(not on)
+        self._pl_btn.setEnabled(not on)
+        self._control_bar.set_jump_to_motion_visible(on)
+        self._playlist.set_motion_mode(on)
+
+    def _on_motion_scanning_changed(self, scanning: bool) -> None:
+        self._motion_mode_act.setEnabled(not scanning)
+        self._motion_mode_btn.setEnabled(not scanning)
 
     def _open_about(self):
         AboutDialog(self).exec_()

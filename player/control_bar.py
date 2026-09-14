@@ -133,6 +133,7 @@ class ControlBar(QWidget):
         self._btn_jump_motion.setToolTip(tr('Jump to detected motion'))
         self._btn_jump_motion.setFixedWidth(28)
         self._btn_jump_motion.setEnabled(False)
+        self._btn_jump_motion.setVisible(False)
         self._btn_jump_motion.clicked.connect(self.jump_to_motion_clicked)
 
         spacer = QWidget()
@@ -239,6 +240,9 @@ class ControlBar(QWidget):
 
     def set_jump_to_motion_enabled(self, enabled: bool):
         self._btn_jump_motion.setEnabled(enabled)
+
+    def set_jump_to_motion_visible(self, visible: bool):
+        self._btn_jump_motion.setVisible(visible)
 
     def update_markers(self, a_ms: 'int | None', b_ms: 'int | None'):
         self._progress.set_markers(a_ms, b_ms)

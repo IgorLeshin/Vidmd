@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
     QApplication, QStyle, QProgressBar,
 )
 
+from player.control_bar import _fmt_ms
 from player.flow_layout import FlowLayout
 from player.i18n import tr
 from player.playlist_model import RepeatMode
@@ -129,6 +130,7 @@ class PlaylistDock(QDockWidget):
             | QDockWidget.DockWidgetClosable
         )
         self._repeat = RepeatMode.OFF
+        self._motion_mode = False
         self._build_ui()
 
     # ------------------------------------------------------------------ #
@@ -168,11 +170,14 @@ class PlaylistDock(QDockWidget):
                   self._repeat_btn, self._shuffle_btn, self._analyze_btn):
             b.setFixedSize(_BTN_W, btn_h)
 
+        self._analyze_group = _group(self._analyze_btn)
+        self._analyze_group.setVisible(self._motion_mode)
+
         top_bar = FlowLayout(margin=0, spacing=8)
         top_bar.addWidget(_group(self._add_files_btn, self._add_folder_btn))
         top_bar.addWidget(_group(self._down_btn, self._up_btn))
         top_bar.addStretch()
-        top_bar.addWidget(_group(self._analyze_btn))
+        top_bar.addWidget(self._analyze_group)
         top_bar.addWidget(_group(self._remove_btn, self._clear_btn))
         root.addLayout(top_bar)
 
@@ -237,19 +242,28 @@ class PlaylistDock(QDockWidget):
         self._list.blockSignals(True)
         self._list.clear()
         for i, entry in enumerate(entries):
+            no_motion = self._motion_mode and entry.motion is False
+            has_motion = self._motion_mode and entry.motion is True
             label = os.path.basename(entry.path) or entry.path
+            tooltip = entry.path
             if entry.missing:
                 label = f'{label}  {tr("(missing)")}'
-            elif entry.motion is False:
+            elif no_motion:
                 label = f'{label}  {tr("(no motion)")}'
+                tooltip = f'{entry.path}\n{tr("No motion detected")}'
+            elif has_motion:
+                ts = _fmt_ms(entry.motion_ms) if entry.motion_ms is not None else '?'
+                label = f'{label}  {tr("(motion at {})").format(ts)}'
+                tooltip = f'{entry.path}\n{tr("Motion detected")}'
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, entry.path)
-            item.setToolTip(entry.path if entry.motion is not False
-                            else f'{entry.path}\n{tr("No motion detected")}')
+            item.setToolTip(tooltip)
             if entry.missing:
                 item.setForeground(QColor(150, 150, 150))     # grey — wins
-            elif entry.motion is False:
+            elif no_motion:
                 item.setForeground(QColor(200, 140, 0))       # amber — review me
+            elif has_motion:
+                item.setForeground(QColor(70, 160, 70))       # green — analyzed, has motion
             font = item.font()
             font.setBold(i == current_index)
             item.setFont(font)
@@ -277,6 +291,22 @@ class PlaylistDock(QDockWidget):
         self._shuffle_btn.blockSignals(True)
         self._shuffle_btn.setChecked(bool(on))
         self._shuffle_btn.blockSignals(False)
+
+    def set_motion_mode(self, on: bool) -> None:
+        """Show/hide the motion-detection controls and lock/unlock the dock.
+
+        While the mode is on the dock must stay visible (MainWindow forces
+        that), so its own close button is disabled here too — otherwise the
+        dock's title-bar X (or the one on its floating window) would offer a
+        way to hide it that bypasses that guarantee.
+        """
+        self._motion_mode = bool(on)
+        self._analyze_group.setVisible(self._motion_mode)
+        features = self.features()
+        if self._motion_mode:
+            self.setFeatures(features & ~QDockWidget.DockWidgetClosable)
+        else:
+            self.setFeatures(features | QDockWidget.DockWidgetClosable)
 
     def show_scan_progress(self, total: int) -> None:
         self._scan_progress.setRange(0, total)

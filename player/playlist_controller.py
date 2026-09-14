@@ -43,6 +43,7 @@ class _ScanWorker(QObject):
 class PlaylistController(QObject):
     play_path = pyqtSignal(str, object)   # -> MainWindow._play_from_playlist (path, start_ms|None)
     current_motion_updated = pyqtSignal(object)  # motion_ms|None, for the currently playing entry
+    scanning_changed = pyqtSignal(bool)   # a motion scan started/finished
     _scan_request = pyqtSignal(str)
     _motion_request = pyqtSignal(list, object)   # (paths, MotionConfig) -> worker.analyze
 
@@ -94,7 +95,7 @@ class PlaylistController(QObject):
         d.repeat_mode_changed.connect(lambda m: self._model.set_repeat(RepeatMode(m)))
         d.shuffle_toggled.connect(self._model.set_shuffle)
         d.analyze_motion_requested.connect(self.analyze_motion)
-        d.scan_cancel_requested.connect(self._motion_worker.cancel)
+        d.scan_cancel_requested.connect(self._on_cancel_scan)
 
     # ------------------------------------------------------------------ #
     # MainWindow-facing API
@@ -176,9 +177,25 @@ class PlaylistController(QObject):
         self._refresh()
 
         self._motion_active = True
+        self.scanning_changed.emit(True)
         self.dock.set_scanning(True)
         self.dock.show_scan_progress(len(wanted))
         self._motion_request.emit(wanted, cfg)
+
+    def set_motion_mode(self, on: bool) -> None:
+        self.dock.set_motion_mode(on)
+        self._refresh()
+
+    def _on_cancel_scan(self) -> None:
+        """Runs on the GUI thread (this object's own thread), so this is a
+        plain synchronous call into the worker — not a cross-thread queued
+        signal. That matters: ``analyze()`` runs to completion on the worker
+        thread's event loop without yielding, so a signal connected directly
+        from the dock (a different thread) to ``worker.cancel`` would sit
+        queued and undelivered until the scan finished on its own, making
+        Cancel a no-op for the run it was meant to stop.
+        """
+        self._motion_worker.cancel()
 
     # -- persistence of the repeat / shuffle toggles (not the queue) -- #
 
@@ -299,6 +316,7 @@ class PlaylistController(QObject):
 
     def _on_motion_finished(self) -> None:
         self._motion_active = False
+        self.scanning_changed.emit(False)
         self.dock.hide_scan_progress()
         self.dock.set_scanning(False)
         self._refresh()
@@ -317,10 +335,10 @@ class PlaylistController(QObject):
         self._play_index(row)
 
     def _remove(self, rows, delete_from_disk: bool = False) -> None:
+        entries = self._model.entries()
+        removed_paths = [entries[r].path for r in rows if 0 <= r < len(entries)]
         if delete_from_disk:
-            entries = self._model.entries()
-            on_disk = [entries[r].path for r in rows
-                       if 0 <= r < len(entries) and os.path.isfile(entries[r].path)]
+            on_disk = [p for p in removed_paths if os.path.isfile(p)]
             if on_disk and not self._confirm_disk_delete(len(on_disk)):
                 return
             errors = self._erase_files(on_disk)
@@ -328,6 +346,9 @@ class PlaylistController(QObject):
                 QMessageBox.warning(
                     self.dock, tr('Delete files from disk'),
                     tr('Could not delete some files:\n{}').format('\n'.join(errors)))
+        if self._motion_active:
+            for p in removed_paths:
+                self._motion_worker.skip(p)
         self._model.remove(rows)
         self._refresh()
 

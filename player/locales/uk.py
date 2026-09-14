@@ -163,6 +163,9 @@ STRINGS: dict = {
     '(no motion)':                   '(немає руху)',
     'No motion detected':            'Рух не виявлено',
     'Jump to detected motion':       'Перейти до виявленого руху',
+    'Motion detector mode':          'Режим детектора руху',
+    '(motion at {})':                '(рух на {})',
+    'Motion detected':               'Рух виявлено',
 
     # about dialog
     'About Vidmd':                   'Про програму Vidmd',
