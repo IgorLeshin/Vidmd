@@ -292,14 +292,21 @@ class PlaylistDock(QDockWidget):
         self._scan_row.setVisible(False)
 
     def set_scanning(self, active: bool) -> None:
-        """Freeze the controls that mutate the queue while a scan is running —
-        the dock stays interactive (unlike the old modal progress dialog), but
-        indices must not shift under a scan in progress.
+        """Freeze structural playlist edits while a scan is running, but leave
+        the queue itself interactive: the scanner walks its own captured list
+        of paths (not the model), so double-clicking a row to play it, or
+        selecting rows to remove/delete them, is safe at any point during a
+        scan — most usefully for files already analyzed, which no longer need
+        to wait for the rest of the queue to finish. Only bulk/reordering
+        actions are blocked (they'd either race with newly-added files never
+        being covered by the running scan, or collide with the list repaint
+        that happens on every progress tick).
         """
-        for b in (self._add_files_btn, self._add_folder_btn, self._remove_btn,
+        for b in (self._add_files_btn, self._add_folder_btn,
                   self._clear_btn, self._down_btn, self._up_btn, self._analyze_btn):
             b.setEnabled(not active)
-        self._list.setEnabled(not active)
+        self._list.setDragDropMode(
+            QAbstractItemView.NoDragDrop if active else QAbstractItemView.InternalMove)
 
     # ------------------------------------------------------------------ #
     # Internal handlers
