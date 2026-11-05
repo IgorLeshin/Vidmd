@@ -1,7 +1,7 @@
 import ctypes
 import os
 
-from PyQt5.QtCore import Qt, QTimer, QThread, QPoint, pyqtSignal
+from PyQt5.QtCore import Qt, QTimer, QThread, QPoint, QEvent, pyqtSignal
 from PyQt5.QtGui import QKeySequence, QCursor, QImage
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -21,6 +21,7 @@ from player.media_scan import KNOWN_VIDEO_EXTS, probe_video_content
 from player import playlist_io
 from player.playlist_controller import PlaylistController
 from player import debug_log
+from player.minimize_pause import MinimizePause
 
 
 def _video_filter() -> str:
@@ -92,6 +93,9 @@ class MainWindow(QMainWindow):
         self._fw_timer.timeout.connect(self._fw_step)
         self._fw_direction = 1   # 1 = forward, -1 = backward
         self._fw_just_wrapped = False
+
+        # Pause on minimize / resume on restore
+        self._minimize_pause = MinimizePause()
 
         # Loop + AB markers state
         self._loop_on = False
@@ -786,6 +790,35 @@ class MainWindow(QMainWindow):
         self._settings.set_window_state(self.saveState())
         self._settings.set_playlist_repeat(self._playlist.repeat_mode())
         self._settings.set_playlist_shuffle(self._playlist.shuffle())
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.WindowStateChange:
+            if self.isMinimized():
+                self._on_window_minimized()
+            else:
+                self._on_window_restored()
+        super().changeEvent(event)
+
+    def _on_window_minimized(self):
+        vw = self.video_widget
+        pause, suspend_walk = self._minimize_pause.on_minimized(
+            is_playing=vw.is_playing(), is_walking=self._fw_timer.isActive())
+        if suspend_walk:
+            # Stop the timer only — the ◀◀/▶▶ buttons stay checked so the
+            # walk visibly resumes on restore.
+            self._fw_timer.stop()
+        if pause:
+            vw.pause()
+
+    def _on_window_restored(self):
+        resume_play, resume_walk = self._minimize_pause.on_restored(
+            is_playing=self.video_widget.is_playing())
+        if not self.video_widget.current_path:
+            return
+        if resume_walk:
+            self._fw_timer.start(int(self._control_bar.current_frame_interval_ms()))
+        elif resume_play:
+            self.video_widget.play()
 
     def closeEvent(self, event):
         self._save_playlist_ui_state()
