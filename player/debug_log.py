@@ -1,9 +1,9 @@
 """Lightweight on/off debug logger for diagnosing seek / frame-step issues.
 
 Logging is disabled by default and toggled from the UI. When enabled it appends
-to a file (default: vidmd_debug.log in the user's home directory) with a
-millisecond timestamp relative to the moment logging was turned on. Thread-safe
-because VLC callbacks fire on internal threads.
+to a file (default: vidmd_debug.log in the application folder, next to main.py)
+with a millisecond timestamp relative to the moment logging was turned on.
+Thread-safe because mpv callbacks fire on internal threads.
 """
 
 import os

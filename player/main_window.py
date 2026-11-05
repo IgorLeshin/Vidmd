@@ -295,6 +295,7 @@ class MainWindow(QMainWindow):
         def sc(key, slot):
             QShortcut(QKeySequence(key), self).activated.connect(slot)
 
+        sc('F11', self.toggle_fullscreen)
         sc('Escape', self._exit_fullscreen)
         sc('Space', self._toggle_play_pause)
         sc('Left', lambda: self.video_widget.seek_backward(

@@ -16,6 +16,9 @@ A lightweight Windows desktop video player built with **PyQt5** and **libmpv**.
 - **Frame export** — save the current frame as PNG, JPEG, or WebP (Ctrl+S)
 - **Dark / light / auto theme** — follows the Windows system setting automatically
 - **Drag & drop** — drop a video file onto the window; unknown extensions are validated by magic bytes
+- **Playlist** — dockable queue with recursive folder scan, auto-advance, repeat (off / all / one) and shuffle; save / load as `*.vidmd.json` (Ctrl+L to show)
+- **Motion detector mode** — scan the playlist for clips with no motion (highlighted in amber), see where motion starts in the others, and jump straight to it
+- **Pause on minimize** — minimizing pauses playback; restoring resumes only if it was playing before
 - **Configurable seek step, playback speed, and frame interval**
 - **Debug log** — toggleable structured log with millisecond timestamps
 - **i18n** — UI available in English, Russian, and Ukrainian
@@ -71,8 +74,11 @@ Output: `dist\vidmd\` — zip this folder and attach to a GitHub Release.
 | `Ctrl+O` | Open file |
 | `Ctrl+0` | Reset zoom |
 | `Ctrl+S` | Save current frame |
+| `Ctrl+L` | Show / hide the playlist |
 | `[` | Set / clear marker A |
 | `]` | Set / clear marker B |
+| `Delete` | Remove selected playlist items (in the playlist) |
+| `Shift+Delete` | Remove selected items and delete the files from disk (asks for confirmation) |
 
 Frame stepping (`,`/`.`) and markers (`[`/`]`) work on any keyboard layout — including Cyrillic ЙЦУКЕН — because they are bound to the physical key position, not the character.
 
