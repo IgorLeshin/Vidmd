@@ -296,6 +296,18 @@ class PlaylistDock(QDockWidget):
             self._list.setCurrentRow(current_index)
         self._list.blockSignals(False)
 
+    def select_row(self, row: int) -> None:
+        """Make *row* the only selected (and current) row; clamps to the list."""
+        count = self._list.count()
+        if count == 0:
+            return
+        row = max(0, min(row, count - 1))
+        self._list.clearSelection()
+        self._list.setCurrentRow(row)
+        item = self._list.item(row)
+        item.setSelected(True)
+        self._list.scrollToItem(item)
+
     def selected_paths(self) -> list:
         """Paths of the currently selected rows (order not guaranteed)."""
         return [i.data(Qt.UserRole) for i in self._list.selectedItems()]

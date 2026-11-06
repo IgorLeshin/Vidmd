@@ -500,8 +500,13 @@ class PlaylistController(QObject):
         if self._motion_active:
             for p in removed_paths:
                 self._motion_worker.skip(p)
+        valid = sorted({r for r in rows if 0 <= r < len(entries)})
         self._model.remove(rows)
         self._refresh()
+        if valid:
+            # Select the row that followed the last removed one (it now sits
+            # at last+1-len(valid)); select_row clamps to the new last row.
+            self.dock.select_row(valid[-1] + 1 - len(valid))
 
     def _confirm_disk_delete(self, count: int) -> bool:
         box = QMessageBox(self.dock)
