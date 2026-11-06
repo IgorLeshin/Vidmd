@@ -7,6 +7,7 @@ from PyQt5.QtGui import QOpenGLContext
 from PyQt5.QtWidgets import QOpenGLWidget, QSizePolicy
 
 from player.debug_log import log
+from player import vmde_stream
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +109,7 @@ class VideoWidget(QOpenGLWidget):
             input_cursor=False,
             cursor_autohide='no',
         )
+        vmde_stream.register(self._mpv)   # vidmd:// — protected .vmde files
         self._ctx = None  # MpvRenderContext, created in initializeGL
         self._proc_addr = mpv.MpvGlGetProcAddressFn(_get_proc_address)
 
@@ -229,10 +231,11 @@ class VideoWidget(QOpenGLWidget):
                 opts.append(f'demuxer-lavf-format={demuxer_format}')
             if start_ms:
                 opts.append(f'start={start_ms / 1000.0:.3f}')
+            uri = vmde_stream.mpv_path(path)
             if opts:
-                self._mpv.command('loadfile', path, 'replace', 0, ','.join(opts))
+                self._mpv.command('loadfile', uri, 'replace', 0, ','.join(opts))
             else:
-                self._mpv.play(path)
+                self._mpv.play(uri)
             self._mpv.pause = False
         except Exception as e:
             log('open_file error: %r' % e)

@@ -18,6 +18,12 @@ from player.motion_detector import MotionConfig
 from player.motion_worker import MotionScanWorker
 from player.playlist_model import PlaylistModel, RepeatMode
 from player.playlist_panel import PlaylistDock
+from player import vmde, vmde_ui, vmde_worker
+from player.vmde_worker import MODE_DECRYPT, MODE_ENCRYPT, VmdeWorker
+
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
 
 _REPEAT_NAME = {RepeatMode.OFF: 'off', RepeatMode.ALL: 'all', RepeatMode.ONE: 'one'}
 _REPEAT_FROM_NAME = {v: k for k, v in _REPEAT_NAME.items()}
@@ -26,7 +32,7 @@ _REPEAT_FROM_NAME = {v: k for k, v in _REPEAT_NAME.items()}
 def _video_filter() -> str:
     return (
         f'{tr("Video Files")} (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
-        f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg);;{tr("All Files")} (*)'
+        f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg *.vmde);;{tr("All Files")} (*)'
     )
 
 
@@ -46,6 +52,7 @@ class PlaylistController(QObject):
     scanning_changed = pyqtSignal(bool)   # a motion scan started/finished
     _scan_request = pyqtSignal(str)
     _motion_request = pyqtSignal(list, object)   # (paths, MotionConfig) -> worker.analyze
+    _crypto_request = pyqtSignal(str, list, object)   # (mode, paths, CryptoJob) -> VmdeWorker.run
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -73,6 +80,24 @@ class PlaylistController(QObject):
         self._motion_thread.start()
         self._motion_active = False
 
+        # Encrypt / decrypt (.vmde) — a third worker thread
+        self._crypto_thread = QThread(self)
+        self._crypto_worker = VmdeWorker()
+        self._crypto_worker.moveToThread(self._crypto_thread)
+        self._crypto_request.connect(self._crypto_worker.run)
+        self._crypto_worker.file_done.connect(self._on_crypto_file)
+        self._crypto_worker.progress.connect(self._on_crypto_progress)
+        self._crypto_worker.finished.connect(self._on_crypto_finished)
+        self._crypto_thread.start()
+        self._crypto_active = False
+        self._crypto_mode = ''
+        self._crypto_paths = []
+        self._crypto_results = {}
+        # source <-> result pairs made this session (both directions), so a
+        # second Protect / Unprotect doesn't duplicate files whose twin is
+        # still in the queue (e.g. originals not deleted yet).
+        self._twins = {}
+
         self._wire()
         self._refresh()
 
@@ -96,6 +121,8 @@ class PlaylistController(QObject):
         d.shuffle_toggled.connect(self._model.set_shuffle)
         d.analyze_motion_requested.connect(self.analyze_motion)
         d.scan_cancel_requested.connect(self._on_cancel_scan)
+        d.protect_requested.connect(self.protect_files)
+        d.unprotect_requested.connect(self.unprotect_files)
 
     # ------------------------------------------------------------------ #
     # MainWindow-facing API
@@ -151,7 +178,7 @@ class PlaylistController(QObject):
         """Scan the playlist (or the current selection, if any) for motion and
         highlight the files that have none.
         """
-        if self._motion_active:
+        if self._motion_active or self._crypto_active:
             return                                          # a run is in progress
 
         selected = set(self.dock.selected_paths())
@@ -163,6 +190,8 @@ class PlaylistController(QObject):
                 self.dock, tr('Analyze playlist for motion'),
                 tr('The playlist has no analyzable files.'))
             return
+
+        vmde_ui.unlock_many(self.dock, wanted)   # protected files need a PIN first
 
         cfg = MotionConfig(
             sensitivity=self._settings.motion_sensitivity(),
@@ -195,7 +224,126 @@ class PlaylistController(QObject):
         queued and undelivered until the scan finished on its own, making
         Cancel a no-op for the run it was meant to stop.
         """
-        self._motion_worker.cancel()
+        if self._crypto_active:
+            self._crypto_worker.cancel()
+        else:
+            self._motion_worker.cancel()
+
+    # ---- protected files (.vmde): encrypt / decrypt ---- #
+
+    def is_busy(self) -> bool:
+        """A motion scan or an encrypt / decrypt run is in progress."""
+        return self._motion_active or self._crypto_active
+
+    def _crypto_targets(self, want_protected: bool) -> list:
+        """Selection if any, else the whole queue: existing files whose
+        protected state is ``want_protected`` and that don't already have a
+        converted twin (made this session) in the queue."""
+        self._fill_protected()
+        selected = set(self.dock.selected_paths())
+        queued = {_norm(e.path) for e in self._model.entries()}
+        return [e.path for e in self._model.entries()
+                if not e.missing and os.path.isfile(e.path)
+                and bool(e.protected) == want_protected
+                and (not selected or e.path in selected)
+                and self._twins.get(_norm(e.path)) not in queued]
+
+    def protect_files(self) -> None:
+        """Encrypt the playlist (or selection) into ``.vmde`` files placed right
+        after their originals. Originals are kept."""
+        if self.is_busy():
+            return
+        paths = self._crypto_targets(want_protected=False)
+        if not paths:
+            QMessageBox.information(self.dock, tr('Protect files'),
+                                    tr('There are no unprotected files to protect.'))
+            return
+        job = vmde_ui.collection_job(self.dock, self._settings)
+        if job is None:
+            return
+        self._start_crypto(MODE_ENCRYPT, paths, job)
+
+    def unprotect_files(self) -> None:
+        """Decrypt protected files back to their original format, placed right
+        after the ``.vmde`` entries. The ``.vmde`` files are kept."""
+        if self.is_busy():
+            return
+        paths = self._crypto_targets(want_protected=True)
+        if not paths:
+            QMessageBox.information(self.dock, tr('Unprotect files'),
+                                    tr('There are no protected files to unprotect.'))
+            return
+        vmde_ui.unlock_many(self.dock, paths)      # files still locked are reported later
+        self._start_crypto(MODE_DECRYPT, paths, vmde_worker.CryptoJob())
+
+    def _start_crypto(self, mode, paths, job) -> None:
+        self._crypto_active = True
+        self._crypto_mode = mode
+        self._crypto_paths = list(paths)
+        self._crypto_results = {}
+        self.scanning_changed.emit(True)
+        self.dock.set_scanning(True)
+        self.dock.show_scan_progress(1000, '')
+        self._crypto_request.emit(mode, list(paths), job)
+
+    def _on_crypto_progress(self, index, count, done, total) -> None:
+        if not self._crypto_active:
+            return
+        verb = tr('Protecting') if self._crypto_mode == MODE_ENCRYPT else tr('Unprotecting')
+        name = (os.path.basename(self._crypto_paths[index])
+                if index < len(self._crypto_paths) else '')
+        shown = min(index + 1, count)
+        self.dock.set_scan_progress_text(f'{verb} {shown}/{count}: {name}  %p%')
+        self.dock.update_scan_progress(int(1000 * done / max(1, total)), 1000)
+
+    def _on_crypto_file(self, src, dst, outcome, message) -> None:
+        self._crypto_results.setdefault(outcome, []).append((src, message))
+        if outcome == vmde_worker.OK and dst:
+            self._twins[_norm(src)] = _norm(dst)
+            self._twins[_norm(dst)] = _norm(src)
+            self._model.insert_after(src, dst,
+                                     protected=(self._crypto_mode == MODE_ENCRYPT))
+            self._refresh()
+
+    def _on_crypto_finished(self) -> None:
+        mode = self._crypto_mode
+        res = self._crypto_results
+        self._crypto_active = False
+        self.scanning_changed.emit(False)
+        self.dock.hide_scan_progress()
+        self.dock.set_scanning(False)
+        self._refresh()
+
+        def n(k):
+            return len(res.get(k, []))
+
+        enc = mode == MODE_ENCRYPT
+        title = tr('Protect files') if enc else tr('Unprotect files')
+        lines = [(tr('Protected: {}') if enc else tr('Unprotected: {}')).format(n(vmde_worker.OK))]
+        if n(vmde_worker.SKIPPED):
+            lines.append(tr('Skipped: {}').format(n(vmde_worker.SKIPPED)))
+        if n(vmde_worker.LOCKED):
+            lines.append(tr('Wrong or missing PIN: {}').format(n(vmde_worker.LOCKED)))
+        if n(vmde_worker.CANCELLED):
+            lines.append(tr('Cancelled: {}').format(n(vmde_worker.CANCELLED)))
+        if n(vmde_worker.FAILED):
+            lines.append(tr('Failed: {}').format(n(vmde_worker.FAILED)))
+        details = [f'{os.path.basename(p)}: {m}' for p, m in res.get(vmde_worker.FAILED, [])]
+        details += [f'{os.path.basename(p)}: {tr("could not open (wrong PIN)")}'
+                    for p, _ in res.get(vmde_worker.LOCKED, [])]
+        box = QMessageBox(self.dock)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Warning if details else QMessageBox.Information)
+        box.setText('\n'.join(lines))
+        if details:
+            box.setDetailedText('\n'.join(details))
+        box.exec_()
+
+    def _fill_protected(self) -> None:
+        """Classify entries not checked yet (reads 8 bytes per new entry, once)."""
+        for i, e in enumerate(self._model.entries()):
+            if e.protected is None:
+                self._model.mark_protected(i, vmde.is_vmde(e.path))
 
     # -- persistence of the repeat / shuffle toggles (not the queue) -- #
 
@@ -257,6 +405,9 @@ class PlaylistController(QObject):
 
     def shutdown(self) -> None:
         self._motion_worker.cancel()
+        self._crypto_worker.cancel()
+        self._crypto_thread.quit()
+        self._crypto_thread.wait(5000)
         self._thread.quit()
         self._thread.wait(3000)
         self._motion_thread.quit()
@@ -403,4 +554,5 @@ class PlaylistController(QObject):
             self.enqueue([folder])
 
     def _refresh(self) -> None:
+        self._fill_protected()
         self.dock.set_entries(self._model.entries(), self._model.current_index())

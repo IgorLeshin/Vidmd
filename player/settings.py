@@ -173,6 +173,34 @@ class AppSettings:
             'motion_sample_unit',
             unit if unit in self._MOTION_SAMPLE_UNITS else DEFAULT_MOTION_SAMPLE_UNIT)
 
+    # ---- protected files (.vmde) — one PIN for the whole collection ---- #
+    # The salt is generated once and reused for every file encrypted on this
+    # machine, so the slow PBKDF2 runs once per session. The key check lets the
+    # encrypt dialog reject a PIN that differs from the collection's PIN.
+    # The PIN itself is never stored.
+
+    def _hex16(self, key: str):
+        raw = self._s.value(key, '', str)
+        try:
+            b = bytes.fromhex(raw or '')
+        except (TypeError, ValueError):
+            return None
+        return b if len(b) == 16 else None
+
+    def vmde_salt(self):
+        """The collection salt (16 bytes), or ``None`` if not created yet."""
+        return self._hex16('vmde_salt')
+
+    def set_vmde_salt(self, salt: bytes):
+        self._s.setValue('vmde_salt', bytes(salt).hex())
+
+    def vmde_key_check(self):
+        """Key-check value of the collection PIN (16 bytes), or ``None``."""
+        return self._hex16('vmde_key_check')
+
+    def set_vmde_key_check(self, check: bytes):
+        self._s.setValue('vmde_key_check', bytes(check).hex())
+
     _THUMB_SIZES = [(160, 90), (240, 135), (320, 180)]
     _THUMB_DEFAULT = (240, 135)
 

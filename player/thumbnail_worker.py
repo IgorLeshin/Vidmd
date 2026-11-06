@@ -5,6 +5,7 @@ from PyQt5.QtCore import QObject, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QImage
 
 from player import debug_log
+from player import vmde_stream
 
 
 class ThumbnailWorker(QObject):
@@ -66,13 +67,14 @@ class ThumbnailWorker(QObject):
                 input_vo_keyboard=False,
                 input_cursor=False,
             )
+            vmde_stream.register(m)   # vidmd:// — protected .vmde files
             self._mpv = m
 
             @m.event_callback('playback-restart')
             def _on_restart(event):
                 self._seek_done.set()
 
-            m.play(path)
+            m.play(vmde_stream.mpv_path(path))
         except Exception as e:
             debug_log.log('ThumbnailWorker._open_mpv: %r' % e)
             self._mpv = None

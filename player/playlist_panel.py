@@ -7,12 +7,12 @@ applied at the ``QApplication`` level).
 
 import os
 
-from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QDockWidget, QWidget, QVBoxLayout, QHBoxLayout,
     QListWidget, QListWidgetItem, QAbstractItemView, QPushButton,
-    QApplication, QStyle, QProgressBar,
+    QApplication, QStyle, QProgressBar, QMenu,
 )
 
 from player.control_bar import _fmt_ms
@@ -95,9 +95,11 @@ class _DropList(QListWidget):
     def dropEvent(self, event):
         if event.mimeData().hasUrls():
             paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile()]
-            if paths:
-                self.external_paths_dropped.emit(paths)
             event.acceptProposedAction()
+            if paths:
+                # Deferred until the drag & drop has finished — see
+                # MainWindow.dropEvent (dialogs opened mid-drop get no focus).
+                QTimer.singleShot(0, lambda: self.external_paths_dropped.emit(paths))
             return
         super().dropEvent(event)
         self.reordered.emit(
@@ -119,6 +121,8 @@ class PlaylistDock(QDockWidget):
     shuffle_toggled = pyqtSignal(bool)
     analyze_motion_requested = pyqtSignal()
     scan_cancel_requested = pyqtSignal()
+    protect_requested = pyqtSignal()        # encrypt playlist / selection -> .vmde
+    unprotect_requested = pyqtSignal()      # decrypt .vmde back to the original format
 
     def __init__(self, parent=None):
         super().__init__(tr('Playlist'), parent)
@@ -160,6 +164,7 @@ class PlaylistDock(QDockWidget):
         self._repeat_btn = _glyph_button('🔁', tr('Repeat: off'), checkable=True)
         self._shuffle_btn = _glyph_button('🔀', tr('Shuffle'), checkable=True)
         self._analyze_btn = _glyph_button('🔍', tr('Analyze playlist for motion…'))
+        self._protect_btn = _glyph_button('🔒', tr('Protect / unprotect files…'))
 
         # Match the player's other buttons — icon-only QPushButtons render taller
         # than text ones on Windows, so pin the height to a plain text button.
@@ -167,7 +172,8 @@ class PlaylistDock(QDockWidget):
         for b in (self._add_files_btn, self._add_folder_btn,
                   self._remove_btn, self._clear_btn,
                   self._prev_btn, self._next_btn, self._down_btn, self._up_btn,
-                  self._repeat_btn, self._shuffle_btn, self._analyze_btn):
+                  self._repeat_btn, self._shuffle_btn, self._analyze_btn,
+                  self._protect_btn):
             b.setFixedSize(_BTN_W, btn_h)
 
         self._analyze_group = _group(self._analyze_btn)
@@ -178,6 +184,7 @@ class PlaylistDock(QDockWidget):
         top_bar.addWidget(_group(self._down_btn, self._up_btn))
         top_bar.addStretch()
         top_bar.addWidget(self._analyze_group)
+        top_bar.addWidget(_group(self._protect_btn))
         top_bar.addWidget(_group(self._remove_btn, self._clear_btn))
         root.addLayout(top_bar)
 
@@ -222,6 +229,12 @@ class PlaylistDock(QDockWidget):
         self._repeat_btn.clicked.connect(self._on_repeat_click)
         self._shuffle_btn.toggled.connect(self.shuffle_toggled)
         self._analyze_btn.clicked.connect(self.analyze_motion_requested)
+        self._protect_menu = QMenu(self)
+        self._protect_menu.addAction(tr('Protect files (encrypt)…'), self.protect_requested.emit)
+        self._protect_menu.addAction(tr('Unprotect files (decrypt)…'), self.unprotect_requested.emit)
+        self._protect_btn.clicked.connect(
+            lambda: self._protect_menu.popup(
+                self._protect_btn.mapToGlobal(self._protect_btn.rect().bottomLeft())))
         self._list.play_requested.connect(self.play_requested)
         self._list.delete_pressed.connect(self._emit_remove)
         self._list.reordered.connect(self.reordered)
@@ -245,6 +258,8 @@ class PlaylistDock(QDockWidget):
             no_motion = self._motion_mode and entry.motion is False
             has_motion = self._motion_mode and entry.motion is True
             label = os.path.basename(entry.path) or entry.path
+            if entry.protected:
+                label = f'🔒 {label}'
             tooltip = entry.path
             if entry.missing:
                 label = f'{label}  {tr("(missing)")}'
@@ -264,6 +279,8 @@ class PlaylistDock(QDockWidget):
                 item.setForeground(QColor(200, 140, 0))       # amber — review me
             elif has_motion:
                 item.setForeground(QColor(70, 160, 70))       # green — analyzed, has motion
+            elif entry.protected:
+                item.setForeground(QColor(60, 130, 220))      # blue — protected (.vmde)
             font = item.font()
             font.setBold(i == current_index)
             item.setFont(font)
@@ -308,11 +325,18 @@ class PlaylistDock(QDockWidget):
         else:
             self.setFeatures(features | QDockWidget.DockWidgetClosable)
 
-    def show_scan_progress(self, total: int) -> None:
+    def show_scan_progress(self, total: int, text: str = None) -> None:
+        """Show the inline progress row (motion scan, or encrypt/decrypt
+        when ``text`` is given — then the format is set via
+        ``set_scan_progress_text``)."""
         self._scan_progress.setRange(0, total)
         self._scan_progress.setValue(0)
-        self._scan_progress.setFormat(tr('Analyzing playlist for motion…') + '  %v/%m')
+        self._scan_progress.setFormat(
+            text if text is not None else tr('Analyzing playlist for motion…') + '  %v/%m')
         self._scan_row.setVisible(True)
+
+    def set_scan_progress_text(self, text: str) -> None:
+        self._scan_progress.setFormat(text)
 
     def update_scan_progress(self, done: int, total: int) -> None:
         self._scan_progress.setRange(0, total)
@@ -333,7 +357,8 @@ class PlaylistDock(QDockWidget):
         that happens on every progress tick).
         """
         for b in (self._add_files_btn, self._add_folder_btn,
-                  self._clear_btn, self._down_btn, self._up_btn, self._analyze_btn):
+                  self._clear_btn, self._down_btn, self._up_btn, self._analyze_btn,
+                  self._protect_btn):
             b.setEnabled(not active)
         self._list.setDragDropMode(
             QAbstractItemView.NoDragDrop if active else QAbstractItemView.InternalMove)

@@ -1,5 +1,6 @@
 python-mpv>=1.0.8
 PyQt5>=5.15.11
+cryptography>=42
 
 # Native dependency (NOT pip-installable): libmpv-2.dll must be present in the
 # project's lib/ folder (or C:\Program Files\mpv). Download a libmpv dev build

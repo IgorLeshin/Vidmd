@@ -22,12 +22,13 @@ from player import playlist_io
 from player.playlist_controller import PlaylistController
 from player import debug_log
 from player.minimize_pause import MinimizePause
+from player import vmde_ui
 
 
 def _video_filter() -> str:
     return (
         f'{tr("Video Files")} (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
-        f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg);;{tr("All Files")} (*)'
+        f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg *.vmde);;{tr("All Files")} (*)'
     )
 
 
@@ -153,6 +154,13 @@ class MainWindow(QMainWindow):
         settings_act = QAction(tr('&Settings...'), self)
         settings_act.triggered.connect(self._open_settings)
         tools_menu.addAction(settings_act)
+        tools_menu.addSeparator()
+        protect_act = QAction(tr('Protect files (encrypt)…'), self)
+        protect_act.triggered.connect(lambda: self._run_playlist_crypto(True))
+        tools_menu.addAction(protect_act)
+        unprotect_act = QAction(tr('Unprotect files (decrypt)…'), self)
+        unprotect_act.triggered.connect(lambda: self._run_playlist_crypto(False))
+        tools_menu.addAction(unprotect_act)
 
         view_menu = mb.addMenu(tr('&View'))
         self._playlist_act = QAction(tr('&Playlist'), self)
@@ -579,6 +587,10 @@ class MainWindow(QMainWindow):
 
     def _load_path(self, path: str, demuxer_format: str = None, start_ms: int = None):
         """Shared load sequence for the file dialog, drop-replace, and playlist."""
+        if not vmde_ui.ensure_unlocked(self, path):
+            self._status_bar.showMessage(
+                tr('Could not open: {}').format(os.path.basename(path)), 4000)
+            return
         self._settings.set_last_directory(os.path.dirname(path))
         self._stop_frame_walk()
         self._reset_markers()
@@ -649,7 +661,15 @@ class MainWindow(QMainWindow):
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile()]
         if not paths:
             return
+        event.acceptProposedAction()
+        # Handle the drop only after the drag & drop operation has finished.
+        # Inside dropEvent the source app (Explorer) is still in its modal drag
+        # loop and owns the foreground, so a dialog opened here (e.g. the PIN
+        # prompt for a protected file) would appear without keyboard focus
+        # and Explorer would stay blocked until it closed.
+        QTimer.singleShot(0, lambda: self._handle_drop(paths))
 
+    def _handle_drop(self, paths):
         dirs = [p for p in paths if os.path.isdir(p)]
         files = [p for p in paths if not os.path.isdir(p)]
 
@@ -657,19 +677,16 @@ class MainWindow(QMainWindow):
         if not dirs and len(files) == 1 and playlist_io.looks_like_playlist(files[0]):
             self._playlist_dock.show()
             self._playlist.load_from_file(files[0])
-            event.acceptProposedAction()
             return
 
         # A single plain file replaces the current video (legacy behaviour).
         if not dirs and len(files) == 1:
             self._drop_replace(files[0])
-            event.acceptProposedAction()
             return
 
         # Folder(s) or several files go to the playlist.
         self._playlist_dock.show()
         self._playlist.enqueue(paths, play_first=True)
-        event.acceptProposedAction()
 
     def _drop_replace(self, path: str):
         ext = os.path.splitext(path)[1].lower()
@@ -745,6 +762,15 @@ class MainWindow(QMainWindow):
         self._pl_btn.setEnabled(not on)
         self._control_bar.set_jump_to_motion_visible(on)
         self._playlist.set_motion_mode(on)
+
+    def _run_playlist_crypto(self, protect: bool) -> None:
+        """Tools → Protect / Unprotect: works on the playlist (or its selection),
+        so make sure the dock is visible — results appear there."""
+        self._playlist_dock.show()
+        if protect:
+            self._playlist.protect_files()
+        else:
+            self._playlist.unprotect_files()
 
     def _on_motion_scanning_changed(self, scanning: bool) -> None:
         self._motion_mode_act.setEnabled(not scanning)

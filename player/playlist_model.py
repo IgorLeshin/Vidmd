@@ -23,6 +23,7 @@ class PlaylistEntry:
     missing: bool = False
     motion: 'bool | None' = None   # None = not analyzed, True = motion, False = no motion
     motion_ms: 'int | None' = None  # position of detected motion start, if any
+    protected: 'bool | None' = None  # .vmde file? None = not checked yet (controller fills it)
 
 
 def _norm(path: str) -> str:
@@ -74,6 +75,25 @@ class PlaylistModel:
         if added:
             self._rebuild_order()
         return added
+
+    def insert_after(self, anchor_path: str, path: str, protected=None):
+        """Insert ``path`` right after the entry for ``anchor_path`` (appended
+        if the anchor is gone). Returns the new index, or ``None`` if ``path``
+        is already queued."""
+        key = _norm(path)
+        if any(_norm(e.path) == key for e in self._entries):
+            return None
+        akey = _norm(anchor_path)
+        pos = len(self._entries)
+        for i, e in enumerate(self._entries):
+            if _norm(e.path) == akey:
+                pos = i + 1
+                break
+        cur_path = self.current_entry().path if self.current_entry() else None
+        self._entries.insert(pos, PlaylistEntry(path, protected=protected))
+        self._resync_current(cur_path)
+        self._rebuild_order()
+        return pos
 
     def remove(self, indices) -> None:
         drop = {i for i in indices if 0 <= i < len(self._entries)}
@@ -134,6 +154,10 @@ class PlaylistModel:
         if 0 <= index < len(self._entries):
             self._entries[index].motion = has_motion
             self._entries[index].motion_ms = motion_ms
+
+    def mark_protected(self, index: int, protected: 'bool | None') -> None:
+        if 0 <= index < len(self._entries):
+            self._entries[index].protected = protected
 
     def clear_motion(self) -> None:
         for e in self._entries:

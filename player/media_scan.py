@@ -15,6 +15,7 @@ KNOWN_VIDEO_EXTS = frozenset({
     '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm',
     '.ts', '.m2ts', '.m4v', '.3gp', '.ogv', '.mpg', '.mpeg',
     '.m2v', '.mts', '.vob', '.rm', '.rmvb', '.divx', '.xvid',
+    '.vmde',   # Vidmd-protected (player.vmde); recognized by magic too
 })
 
 # Safety cap so a huge / networked tree can't wedge the scan.
@@ -41,6 +42,8 @@ def probe_video_content(path: str) -> bool:
     except OSError:
         return False
     n = len(h)
+    if n >= 8 and h[:8] == b'VIDMDENC':
+        return True  # Vidmd-protected .vmde (any extension)
     if n >= 8 and h[4:8] in (b'ftyp', b'wide', b'mdat', b'moov'):
         return True  # MP4 / MOV / M4V
     if n >= 4 and h[:4] == b'\x1a\x45\xdf\xa3':

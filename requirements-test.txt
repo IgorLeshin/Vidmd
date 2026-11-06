@@ -1,3 +1,4 @@
 pytest
 pytest-cov
 PyQt5>=5.15.11
+cryptography>=42

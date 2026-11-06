@@ -16,6 +16,7 @@ import mpv
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
 
 from player import debug_log
+from player import vmde_stream
 from player.motion_detector import (
     META_TIMEOUT_S,
     SEEK_LAND_TIMEOUT_S,
@@ -216,6 +217,7 @@ class MotionScanWorker(QObject):
                 input_vo_keyboard=False,
                 input_cursor=False,
             )
+            vmde_stream.register(m)   # vidmd:// — protected .vmde files
             self._mpv = m
 
             @m.event_callback('playback-restart')
@@ -235,7 +237,7 @@ class MotionScanWorker(QObject):
 
             self._seek_done.clear()
             self._meta_evt.clear()
-            m.play(path)
+            m.play(vmde_stream.mpv_path(path))
         except Exception as e:
             debug_log.log('MotionScanWorker._open_mpv: %r' % e)
             self._mpv = None

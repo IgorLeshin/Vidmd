@@ -175,4 +175,62 @@ STRINGS: dict = {
     'GitHub:':                       'GitHub:',
     'Built with:':                   'Создан с помощью:',
     'Close':                         'Закрыть',
+
+    # vmde — protected files
+    'Protected file':
+        'Защищённый файл',
+    'Enter the PIN for the protected file\n{}':
+        'Введите PIN для защищённого файла\n{}',
+    'Wrong PIN.':
+        'Неверный PIN.',
+    'Cannot open protected file {}:\n{}':
+        'Не удалось открыть защищённый файл {}:\n{}',
+    'Could not open: {}':
+        'Не удалось открыть: {}',
+    'Protect / unprotect files…':
+        'Защита файлов (шифрование)…',
+    'Protect files (encrypt)…':
+        'Защитить файлы (зашифровать)…',
+    'Unprotect files (decrypt)…':
+        'Снять защиту (расшифровать)…',
+    'Protect files':
+        'Защита файлов',
+    'Unprotect files':
+        'Снятие защиты',
+    'There are no unprotected files to protect.':
+        'Нет незащищённых файлов для шифрования.',
+    'There are no protected files to unprotect.':
+        'Нет защищённых файлов для расшифровки.',
+    'Protecting':
+        'Шифрование',
+    'Unprotecting':
+        'Расшифровка',
+    'Protected: {}':
+        'Зашифровано: {}',
+    'Unprotected: {}':
+        'Расшифровано: {}',
+    'Skipped: {}':
+        'Пропущено: {}',
+    'Wrong or missing PIN: {}':
+        'Неверный PIN: {}',
+    'Cancelled: {}':
+        'Отменено: {}',
+    'Failed: {}':
+        'Ошибок: {}',
+    'could not open (wrong PIN)':
+        'не удалось открыть (неверный PIN)',
+    'Choose the PIN for your protected files. The same PIN is used for every file.\n\nRemember it: protected files cannot be recovered without the PIN.':
+        'Задайте PIN для защищённых файлов. Один PIN используется для всех файлов.\n\nЗапомните его: без PIN защищённые файлы восстановить невозможно.',
+    'PIN:':
+        'PIN:',
+    'Repeat PIN:':
+        'Повторите PIN:',
+    'The PIN must not be empty.':
+        'PIN не может быть пустым.',
+    'The PINs do not match.':
+        'PIN не совпадают.',
+    'Enter the PIN of your protected files:':
+        'Введите PIN защищённых файлов:',
+    'This PIN does not match the PIN of your protected files.':
+        'Этот PIN не совпадает с PIN ваших защищённых файлов.',
 }
