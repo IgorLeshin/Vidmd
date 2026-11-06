@@ -93,6 +93,13 @@ class VideoWidget(QOpenGLWidget):
         self._position_ms: int = 0
         self._paused: bool = True
         self._idle: bool = True
+        # Status-bar / tooltip info (see player/media_info.py). Whole-object
+        # replacement from the observer thread — atomic under the GIL.
+        self._file_format: str = ''
+        self._track_list: list = []
+        self._video_params: dict = {}
+        self._frame_drops: int = 0
+        self._decoder_drops: int = 0
 
         self._bridge = _MpvBridge(self)
 
@@ -187,6 +194,28 @@ class VideoWidget(QOpenGLWidget):
             if value:
                 self._fps = float(value)
 
+        @m.property_observer('file-format')
+        def _on_file_format(_name, value):
+            self._file_format = value or ''
+            self._bridge.length_changed.emit()
+
+        @m.property_observer('track-list')
+        def _on_track_list(_name, value):
+            self._track_list = list(value or [])
+            self._bridge.length_changed.emit()
+
+        @m.property_observer('video-params')
+        def _on_video_params(_name, value):
+            self._video_params = dict(value or {})
+
+        @m.property_observer('frame-drop-count')
+        def _on_frame_drops(_name, value):
+            self._frame_drops = int(value or 0)
+
+        @m.property_observer('decoder-frame-drop-count')
+        def _on_decoder_drops(_name, value):
+            self._decoder_drops = int(value or 0)
+
     # ------------------------------------------------------------------ #
     # OpenGL / mpv render
     # ------------------------------------------------------------------ #
@@ -223,6 +252,9 @@ class VideoWidget(QOpenGLWidget):
         self._fps = 0.0
         self._duration_ms = 0
         self._position_ms = 0
+        self._file_format = ''
+        self._track_list = []
+        self._video_params = {}
         log('open_file(%s) demuxer=%s start_ms=%s' % (path, demuxer_format, start_ms))
         self._apply_view()
         try:
@@ -401,6 +433,18 @@ class VideoWidget(QOpenGLWidget):
 
     def fps(self) -> float:
         return self._fps
+
+    def media_info(self) -> dict:
+        """Cached mpv property snapshots for the status bar / tooltip.
+        Never touches mpv (no blocking get_property on the Qt thread)."""
+        return {
+            'file_format': self._file_format,
+            'track_list': self._track_list,
+            'video_params': self._video_params,
+            'duration_ms': self._duration_ms,
+            'frame_drops': self._frame_drops,
+            'decoder_drops': self._decoder_drops,
+        }
 
     def get_mpv(self):
         return self._mpv

@@ -233,4 +233,51 @@ STRINGS: dict = {
         'Введіть PIN захищених файлів:',
     'This PIN does not match the PIN of your protected files.':
         'Цей PIN не збігається з PIN ваших захищених файлів.',
+    # media info (status bar)
+    '{:.2f} Mbps':
+        '{:.2f} Мбіт/с',
+    '{:.0f} kbps':
+        '{:.0f} кбіт/с',
+    '{:.2f} GB':
+        '{:.2f} ГБ',
+    '{:.1f} MB':
+        '{:.1f} МБ',
+    '{:.0f} KB':
+        '{:.0f} КБ',
+    '{:g} kHz':
+        '{:g} кГц',
+    'Container':
+        'Контейнер',
+    'Video':
+        'Відео',
+    'Color depth':
+        'Глибина кольору',
+    'Dynamic range':
+        'Динамічний діапазон',
+    'Anamorphic':
+        'Анаморфне',
+    'stored {}×{}, pixel aspect {:.3f}':
+        'у файлі {}×{}, пропорції пікселя {:.3f}',
+    'Rotation':
+        'Поворот',
+    'Bitrate':
+        'Бітрейт',
+    '(file average)':
+        '(у середньому по файлу)',
+    'Audio':
+        'Аудіо',
+    'none':
+        'немає',
+    'Tracks':
+        'Доріжки',
+    'audio: {}, subtitles: {}':
+        'аудіо: {}, субтитри: {}',
+    'Duration':
+        'Тривалість',
+    'File size':
+        'Розмір файлу',
+    'Dropped frames':
+        'Пропущено кадрів',
+    '{} (decoder: {})':
+        '{} (декодер: {})',
 }

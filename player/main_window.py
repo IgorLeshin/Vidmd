@@ -1,11 +1,12 @@
 import ctypes
+import html
 import os
 
 from PyQt5.QtCore import Qt, QTimer, QThread, QPoint, QEvent, pyqtSignal
 from PyQt5.QtGui import QKeySequence, QCursor, QImage
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QAction, QFileDialog, QLabel, QStatusBar, QShortcut, QDialog, QPushButton, QStyle,
+    QAction, QFileDialog, QLabel, QStatusBar, QToolTip, QShortcut, QDialog, QPushButton, QStyle,
 )
 
 from player.video_widget import VideoWidget
@@ -23,6 +24,8 @@ from player.playlist_controller import PlaylistController
 from player import debug_log
 from player.minimize_pause import MinimizePause
 from player import vmde_ui
+from player import vmde
+from player import media_info
 
 
 def _video_filter() -> str:
@@ -30,6 +33,26 @@ def _video_filter() -> str:
         f'{tr("Video Files")} (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm '
         f'*.ts *.m2ts *.m4v *.3gp *.ogv *.mpg *.mpeg *.vmde);;{tr("All Files")} (*)'
     )
+
+
+class _MediaInfoLabel(QLabel):
+    """Status-bar label whose tooltip is built at the moment it is shown, so
+    it only appears over the video info and always reflects current values."""
+
+    def __init__(self, tooltip_provider, parent=None):
+        super().__init__(parent)
+        self._tooltip_provider = tooltip_provider
+
+    def event(self, e):
+        if e.type() == QEvent.ToolTip:
+            html = self._tooltip_provider() if self.text() else ''
+            if html:
+                QToolTip.showText(e.globalPos(), html, self)
+            else:
+                QToolTip.hideText()
+                e.ignore()
+            return True
+        return super().event(e)
 
 
 class MainWindow(QMainWindow):
@@ -83,11 +106,9 @@ class MainWindow(QMainWindow):
         self._status_bar = QStatusBar()
         self.setStatusBar(self._status_bar)
         self._filename_label = QLabel(tr('No file loaded'))
-        self._resolution_label = QLabel('')
-        self._fps_label = QLabel('')
+        self._media_label = _MediaInfoLabel(self._media_tooltip_html)
         self._status_bar.addWidget(self._filename_label, 1)
-        self._status_bar.addPermanentWidget(self._resolution_label)
-        self._status_bar.addPermanentWidget(self._fps_label)
+        self._status_bar.addPermanentWidget(self._media_label)
 
         # Frame walk timer
         self._fw_timer = QTimer(self)
@@ -369,8 +390,7 @@ class MainWindow(QMainWindow):
             self._reset_markers()
             self._control_bar.reset()
             self._filename_label.setText(tr('No file loaded'))
-            self._resolution_label.setText('')
-            self._fps_label.setText('')
+            self._media_label.setText('')
 
     def _on_stop_requested(self):
         self._stop_frame_walk()
@@ -864,9 +884,32 @@ class MainWindow(QMainWindow):
             return
         name = os.path.basename(self.video_widget.current_path)
         self._filename_label.setText(name)
-        w, h = self.video_widget.video_size()
-        if w > 0 and h > 0:
-            self._resolution_label.setText(f'{w}×{h}')
-        fps = self.video_widget.fps()
-        if fps:
-            self._fps_label.setText(f'{fps:.3f} FPS')
+        vw = self.video_widget
+        info = vw.media_info()
+        w, h = vw.video_size()
+        parts = media_info.status_parts(
+            info['file_format'], info['track_list'], vw.current_path, w, h, vw.fps())
+        self._media_label.setText('  ·  '.join(parts))
+
+    def _media_tooltip_html(self) -> str:
+        """Detailed info for the status-bar tooltip, computed on hover."""
+        vw = self.video_widget
+        path = vw.current_path
+        if not path:
+            return ''
+        info = vw.media_info()
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = None
+        try:
+            protected = vmde.is_vmde(path)
+        except Exception:
+            protected = False
+        rows = media_info.tooltip_rows(
+            path=path, file_size=size, protected=protected, **info)
+        cells = ''.join(
+            f'<tr><td style="padding-right:10px"><b>{html.escape(k)}</b></td>'
+            f'<td>{html.escape(str(v))}</td></tr>'
+            for k, v in rows)
+        return f'<table cellspacing="0">{cells}</table>'
