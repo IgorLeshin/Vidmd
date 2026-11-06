@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Planned (not yet implemented) work is tracked in `TODO.md`; larger items have a write-up in `docs/todo/`. This file describes only what exists today.
+
 ## Running the application
 
 ```
