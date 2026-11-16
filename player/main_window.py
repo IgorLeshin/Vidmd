@@ -227,6 +227,14 @@ class MainWindow(QMainWindow):
         self._motion_mode_btn.setCheckable(True)
         self._motion_mode_btn.toggled.connect(self._set_motion_mode)
 
+        # Keep zoom / pan when the next file loads. Session-only: always
+        # starts unchecked (not persisted, unlike the 📌 pin).
+        self._keep_zoom_btn = QPushButton('⊕')
+        self._keep_zoom_btn.setToolTip(tr('Keep zoom when opening the next file'))
+        self._keep_zoom_btn.setFixedWidth(28)
+        self._keep_zoom_btn.setCheckable(True)
+        self._keep_zoom_btn.toggled.connect(self.video_widget.set_keep_zoom)
+
         self._fs_btn = QPushButton('⛶')
         self._fs_btn.setToolTip(tr('Full Screen (F11)'))
         self._fs_btn.setFixedWidth(28)
@@ -243,6 +251,8 @@ class MainWindow(QMainWindow):
         corner_layout.addSpacing(8)
         corner_layout.addWidget(self._pl_btn)
         corner_layout.addWidget(self._motion_mode_btn)
+        corner_layout.addSpacing(8)
+        corner_layout.addWidget(self._keep_zoom_btn)
         corner_layout.addSpacing(8)
         corner_layout.addWidget(self._fs_btn)
         corner_layout.addWidget(self._pin_btn)

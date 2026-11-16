@@ -65,6 +65,9 @@ class VideoWidget(QOpenGLWidget):
         self._zoom: float = 1.0
         self._pan_x: float = 0.0
         self._pan_y: float = 0.0
+        # When True, open_file() keeps the current zoom / pan instead of
+        # resetting it (the ⊕ corner button; session-only, off at startup).
+        self._keep_zoom: bool = False
         self._drag_start: QPoint = None
 
         # Frame-step state. Frame stepping (esp. backward) goes through
@@ -244,9 +247,10 @@ class VideoWidget(QOpenGLWidget):
 
     def open_file(self, path: str, demuxer_format: str = None, start_ms: int = None):
         self.current_path = path
-        self._zoom = 1.0
-        self._pan_x = 0.0
-        self._pan_y = 0.0
+        if not self._keep_zoom:
+            self._zoom = 1.0
+            self._pan_x = 0.0
+            self._pan_y = 0.0
         self._video_w = 0
         self._video_h = 0
         self._fps = 0.0
@@ -465,6 +469,11 @@ class VideoWidget(QOpenGLWidget):
     # ------------------------------------------------------------------ #
     # Zoom / pan
     # ------------------------------------------------------------------ #
+
+    def set_keep_zoom(self, on: bool):
+        # Only affects the next open_file(); the current view is left as is.
+        self._keep_zoom = bool(on)
+        log('keep_zoom=%s' % self._keep_zoom)
 
     def reset_zoom(self):
         self._zoom = 1.0

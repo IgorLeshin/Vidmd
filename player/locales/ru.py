@@ -164,6 +164,7 @@ STRINGS: dict = {
     'No motion detected':            'Движение не обнаружено',
     'Jump to detected motion':       'Перейти к обнаруженному движению',
     'Motion detector mode':          'Режим детектора движения',
+    'Keep zoom when opening the next file': 'Сохранять зум при открытии следующего файла',
     '(motion at {})':                '(движение на {})',
     'Motion detected':               'Движение обнаружено',
 
