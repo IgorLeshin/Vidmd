@@ -48,7 +48,7 @@ class AboutDialog(QDialog):
 
         copyright_year = '2026'
         info_layout.addWidget(
-            _info_row(tr('License:'), 'MIT')
+            _info_row(tr('License:'), 'GPL-3.0')
         )
         info_layout.addWidget(
             _info_row(tr('Copyright'), f'© {copyright_year}  Igor Leshin')

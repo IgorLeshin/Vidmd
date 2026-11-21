@@ -43,7 +43,7 @@ Two workflows in `.github/workflows/`:
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `test.yml` | Every push / PR | Runs `pytest tests/ -v` on `windows-latest` |
-| `build.yml` | Push to `main` or tag `v*.*.*` | Downloads `libmpv-2.dll` from the `libmpv-bundled` release, builds with PyInstaller, patches `__version__` with the run number, uploads artifact; creates a GitHub Release on tag push |
+| `build.yml` | Push to `main` or tag `v*.*.*` | Downloads `libmpv-2.dll` from the `libmpv-bundled` release, builds with PyInstaller, patches `__version__` with the run number, copies `LICENSE` (GPL-3.0) into the zip as `LICENSE.txt`, uploads artifact; creates a GitHub Release on tag push |
 
 `libmpv-2.dll` is stored as an asset in the `libmpv-bundled` release on this repository (not committed to git). To update it, delete and recreate that release with a new DLL.
 

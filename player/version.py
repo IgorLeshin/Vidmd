@@ -1,3 +1,3 @@
 __version__ = '0.1.3'
 APP_NAME    = 'Vidmd'
-GITHUB_URL  = 'https://github.com/igorleshin/vidmd'
+GITHUB_URL  = 'https://github.com/IgorLeshin/Vidmd'

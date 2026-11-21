@@ -47,7 +47,9 @@ jobs:
         shell: pwsh
 
       - name: Package artifact
-        run: Compress-Archive -Path dist/vidmd/* -DestinationPath dist/${{ steps.name.outputs.zip }}
+        run: |
+          Copy-Item LICENSE dist/vidmd/LICENSE.txt
+          Compress-Archive -Path dist/vidmd/* -DestinationPath dist/${{ steps.name.outputs.zip }}
         shell: pwsh
 
       - name: Upload artifact

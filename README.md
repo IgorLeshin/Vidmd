@@ -3,7 +3,7 @@
 A lightweight Windows desktop video player built with **PyQt5** and **libmpv**.
 
 ![Python](https://img.shields.io/badge/python-3.8%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![Version](https://img.shields.io/badge/version-0.1.3-orange)
 
@@ -27,7 +27,7 @@ A lightweight Windows desktop video player built with **PyQt5** and **libmpv**.
 
 ## Download
 
-Grab the latest pre-built zip from [Releases](https://github.com/igorleshin/vidmd/releases), unzip, run `vidmd.exe`. No Python or pip required.
+Grab the latest pre-built zip from [Releases](https://github.com/IgorLeshin/Vidmd/releases), unzip, run `vidmd.exe`. No Python or pip required.
 
 ## Requirements
 
@@ -38,7 +38,7 @@ Grab the latest pre-built zip from [Releases](https://github.com/igorleshin/vidm
 ## Installation
 
 ```bash
-git clone https://github.com/igorleshin/vidmd.git
+git clone https://github.com/IgorLeshin/Vidmd.git
 cd vidmd
 pip install -r requirements.txt
 ```
@@ -102,4 +102,14 @@ Frame stepping (`,`/`.`) and markers (`[`/`]`) work on any keyboard layout — i
 
 ## License
 
-MIT © 2026 Igor Leshin
+Copyright © 2026 Igor Leshin
+
+Vidmd is free software, licensed under the [GNU General Public License v3.0](LICENSE)
+(or, at your option, any later version).
+
+The pre-built release bundles third-party components under their own licenses:
+[PyQt5](https://riverbankcomputing.com/software/pyqt/) (GPL v3),
+[libmpv](https://github.com/mpv-player/mpv) (GPL v2+ in the bundled build; source at
+https://github.com/mpv-player/mpv),
+[python-mpv](https://github.com/jaseg/python-mpv) (GPL v2+ / LGPL v2.1+),
+[cryptography](https://github.com/pyca/cryptography) (Apache 2.0 / BSD).

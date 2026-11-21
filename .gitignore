@@ -31,6 +31,7 @@ htmlcov/
 # OS
 Thumbs.db
 desktop.ini
+*.lnk
 .DS_Store
 
 # Native libraries (large binaries; ship separately)
