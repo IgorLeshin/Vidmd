@@ -57,6 +57,7 @@ jobs:
         with:
           name: vidmd-${{ steps.name.outputs.label }}
           path: dist/${{ steps.name.outputs.zip }}
+          retention-days: 7
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
