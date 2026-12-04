@@ -1,8 +1,7 @@
 # Making the repository public
 
 Checklist for switching `IgorLeshin/Vidmd` from private to public. The repo
-is meant as a read-only portfolio project: it will be archived right after
-it goes public.
+is a read-only portfolio project for everyone but the owner.
 
 ## Already done
 
@@ -30,29 +29,45 @@ it goes public.
 - `GITHUB_URL` and README links use the exact `IgorLeshin/Vidmd` casing.
 - Repository topics added in the About panel.
 
-## Before switching
+## Switched to public (2026-12-04) — not archived
 
-- [ ] Optional: add a note to the `libmpv-bundled` release description:
-      libmpv is GPL-licensed, source at https://github.com/mpv-player/mpv.
-- [ ] Optional: delete the local backup of the pre-rewrite history
+The repo is public but **not archived**, so the owner can keep pushing. It is
+locked down to be as read-only as possible for everyone else (solo project,
+all changes come from the owner):
+
+- **Issues** and **Projects** disabled (Wiki and Discussions were already off).
+- **Pull requests**: creation limited to collaborators
+  (`pull_request_creation_policy: collaborators_only`) — outsiders cannot
+  open PRs; the owner still can.
+- **Ruleset "Protect main"** (default branch): blocks deletion and
+  non-fast-forward (force) pushes. Normal pushes work. To force-push again
+  (e.g. another history rewrite), temporarily disable it in
+  Settings → Rules → Rulesets.
+- **Ruleset "Protect release tags"** (`refs/tags/v*`): blocks deletion,
+  force-update and update — a published release tag can never move; a bad
+  release is fixed by releasing the next version. Creating new tags is
+  allowed, so `release.bat` works. The `libmpv-bundled` tag is deliberately
+  not covered (that release is deleted and recreated to update the DLL).
+- **Actions** → fork pull request workflows: approval required for **all
+  external contributors**.
+- **Secret scanning** + **push protection** enabled.
+- **Dependabot alerts** enabled (alerts only; security-update PRs off).
+
+What cannot be locked on a public personal repo: **forks** (always allowed;
+they don't affect this repo and GPL-3.0 permits them) and **commit comments**
+(only Moderation → Interaction limits, max 6 months at a time, or archiving
+closes them). Stars / watchers are harmless.
+
+## Remaining (optional)
+
+- [ ] Add a note to the `libmpv-bundled` release description: libmpv is
+      GPL-licensed, source at https://github.com/mpv-player/mpv.
+- [ ] Delete the local backup of the pre-rewrite history
       (`E:\Source\Vidmd-backup-before-rewrite.bundle`) — it still contains
       the old email and `Vidmd.lnk`.
-- [ ] Optional: ask GitHub Support to purge cached pre-rewrite commits
-      (reachable only by their exact old hash).
-
-## Switching
-
-- [ ] Settings → General → Danger Zone → **Change visibility** → Public.
-- [ ] Settings → General → Danger Zone → **Archive this repository**. Makes
-      the repo fully read-only (no issues, PRs, comments or pushes — for the
-      owner too). Unarchive to resume work.
-
-## If the repo is ever unarchived for further work
-
-- [ ] Settings → Actions → General → *Fork pull request workflows*:
-      **Require approval for all outside collaborators**.
-- [ ] Settings → Rules → Rulesets: protect `main` (block force pushes and
-      deletion; optionally require the `Tests` check to pass).
-- [ ] Security → **Private vulnerability reporting**: enable it.
-- [ ] Disable Issues / Projects, and limit pull requests, if it should stay
-      portfolio-only.
+- [ ] Ask GitHub Support to purge cached pre-rewrite commits (reachable only
+      by their exact old hash).
+- [ ] Security → **Private vulnerability reporting** — left off (issues are
+      disabled, so there is no public channel to replace).
+- [ ] To freeze the project completely: Settings → Danger Zone →
+      **Archive this repository** (read-only for the owner too; reversible).
